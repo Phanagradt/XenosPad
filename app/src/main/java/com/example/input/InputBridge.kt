@@ -116,7 +116,10 @@ object InputBridge {
     private val activeOverlayTouchCount = AtomicInteger(0)
     private var lastSwipeTelemetryMs = 0L
     private var lastGyroTelemetryMs = 0L
-    private val releaseFireScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val releaseFireScope: CoroutineScope by lazy {
+        val dispatcher = runCatching { Dispatchers.Main.immediate }.getOrElse { Dispatchers.Default }
+        CoroutineScope(SupervisorJob() + dispatcher)
+    }
     private val activeReleaseFireJobs = ConcurrentHashMap<String, Job>()
 
     private sealed interface PendingPointerAction {

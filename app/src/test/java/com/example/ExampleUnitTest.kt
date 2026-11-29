@@ -1100,7 +1100,7 @@ class ExampleUnitTest {
             assertTrue("$lang themeCardTitle blank", s.themeCardTitle.isNotBlank())
             assertTrue("$lang fontCardTitle blank", s.fontCardTitle.isNotBlank())
             assertTrue("$lang bubbleCardTitle blank", s.bubbleCardTitle.isNotBlank())
-            assertTrue("$lang whatsNewItems should have 5 entries", s.whatsNewItems.size == 5)
+            assertTrue("$lang whatsNewItems should match English entry count", s.whatsNewItems.isNotEmpty() && s.whatsNewItems.size == english.whatsNewItems.size)
             assertFalse("$lang galleryTitle should be translated from English", s.galleryTitle == english.galleryTitle)
             assertFalse("$lang updatesCardTitle should be translated from English", s.updatesCardTitle == english.updatesCardTitle)
             assertFalse("$lang themeCardTitle should be translated from English", s.themeCardTitle == english.themeCardTitle)
