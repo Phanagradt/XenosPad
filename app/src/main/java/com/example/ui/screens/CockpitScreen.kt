@@ -29,15 +29,19 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mouse
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
@@ -86,8 +90,11 @@ import com.example.ui.SystemReadiness
 import com.example.ui.components.BetterGfnCockpitCard
 import com.example.ui.components.PinnedGamesHubCard
 import com.example.ui.components.PlatformHeroDashboardCard
+import com.example.model.AppFeatureSection
+import com.example.model.CustomAppThemeConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppPlatformTheme
+import com.example.ui.theme.LocalCustomAppTheme
 import com.example.ui.theme.MacroCoral
 import com.example.cloud.CloudUserInfo
 import com.example.model.ButtonThemePreset
@@ -153,6 +160,8 @@ fun CockpitScreen(
     switchSelectTrigger: Int = 0,
     savedPcHostsCount: Int = 0,
     onOpenSteamLink: () -> Unit = {},
+    onOpenShop: () -> Unit = {},
+    onOpenAppThemeMaker: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalNexusStrings.current
@@ -390,6 +399,19 @@ fun CockpitScreen(
                         onOpenEditor = { activeProfile?.let { onOpenEditor(it.id) } }
                     )
                 }
+            }
+
+            item {
+                ResizableMenuShortcutsCard(
+                    customTheme = LocalCustomAppTheme.current,
+                    onOpenProfiles = onOpenProfiles,
+                    onOpenWorkshop = onOpenWorkshop,
+                    onOpenShop = onOpenShop,
+                    onOpenFilters = onOpenFilters,
+                    onOpenGallery = onOpenGallery,
+                    onOpenSettings = onOpenSettings,
+                    onOpenAppThemeMaker = onOpenAppThemeMaker
+                )
             }
 
             item {
@@ -1281,3 +1303,147 @@ private fun CockpitInAppUpdateBanner(
         }
     }
 }
+
+@Composable
+private fun ResizableMenuShortcutsCard(
+    customTheme: CustomAppThemeConfig?,
+    onOpenProfiles: () -> Unit,
+    onOpenWorkshop: () -> Unit,
+    onOpenShop: () -> Unit,
+    onOpenFilters: () -> Unit,
+    onOpenGallery: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAppThemeMaker: () -> Unit
+) {
+    val scale = (customTheme?.shortcutScale ?: 1.0f).coerceIn(0.75f, 1.40f)
+    val columns = (customTheme?.shortcutColumns ?: 3).coerceIn(2, 4)
+    val tileCorner = (customTheme?.shortcutCornerDp ?: 14f).dp
+    val showLabels = customTheme?.shortcutShowLabels ?: true
+    val tileHeight = (62f * scale).dp
+    val iconSize = (22f * scale).coerceIn(16f, 30f).dp
+    val labelSize = (11f * scale).coerceIn(9f, 14f).sp
+
+    data class ShortcutSpec(
+        val section: AppFeatureSection,
+        val icon: ImageVector,
+        val defaultAccent: Color,
+        val onClick: () -> Unit
+    )
+
+    val shortcuts = listOf(
+        ShortcutSpec(AppFeatureSection.PROFILES, Icons.Default.Gamepad, MaterialTheme.colorScheme.primary, onOpenProfiles),
+        ShortcutSpec(AppFeatureSection.WORKSHOP, Icons.Default.DashboardCustomize, Color(0xFFB388FF), onOpenWorkshop),
+        ShortcutSpec(AppFeatureSection.SHOP, Icons.Default.Storefront, Color(0xFF8CE000), onOpenShop),
+        ShortcutSpec(AppFeatureSection.FILTERS, Icons.Default.Tune, TacticalCyan, onOpenFilters),
+        ShortcutSpec(AppFeatureSection.GALLERY, Icons.Default.PhotoLibrary, TurboAmber, onOpenGallery),
+        ShortcutSpec(AppFeatureSection.SETTINGS, Icons.Default.Settings, MacroCoral, onOpenSettings)
+    )
+
+    val cardCorner = (customTheme?.cardCornerDp ?: 18f).dp
+    Card(
+        shape = RoundedCornerShape(cardCorner),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(cardCorner))
+            .testTag("cockpit_resizable_shortcuts_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "QUICK MENU SHORTCUTS",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (customTheme != null) {
+                            "${customTheme.name} • ${(scale * 100).roundToInt()}% • $columns cols"
+                        } else {
+                            "Customize tile size & per-feature appearance"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenAppThemeMaker,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("cockpit_customize_shortcuts_btn")
+                ) {
+                    Icon(Icons.Default.DashboardCustomize, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Resize & Theme", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            shortcuts.chunked(columns).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowItems.forEach { spec ->
+                        val featureStyle = customTheme?.styleFor(spec.section)
+                        val accent = featureStyle?.accentHex?.let { Color(it) } ?: spec.defaultAccent
+                        val tileSurface = featureStyle?.surfaceHex?.let { Color(it) }
+                            ?: customTheme?.surfaceHex?.let { Color(it) }
+                            ?: MaterialTheme.colorScheme.surfaceContainerHigh
+                        val shape = RoundedCornerShape(tileCorner)
+
+                        Surface(
+                            shape = shape,
+                            color = tileSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(tileHeight)
+                                .clip(shape)
+                                .border(1.dp, accent.copy(alpha = 0.45f), shape)
+                                .clickable(onClick = spec.onClick)
+                                .testTag("shortcut_tile_${spec.section.key}")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = spec.icon,
+                                    contentDescription = spec.section.label,
+                                    tint = accent,
+                                    modifier = Modifier.size(iconSize)
+                                )
+                                if (showLabels) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = spec.section.label,
+                                        fontSize = labelSize,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    repeat(columns - rowItems.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+

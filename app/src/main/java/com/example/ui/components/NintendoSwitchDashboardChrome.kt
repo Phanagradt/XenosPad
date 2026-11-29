@@ -264,7 +264,9 @@ fun NintendoSwitchTopHeaderBar(
     onOpenProfile: () -> Unit,
     onOpenPublicProfile: (String) -> Unit,
     onToggleDarkMode: () -> Unit,
-    onOpenAdminPanel: () -> Unit
+    onOpenAdminPanel: () -> Unit,
+    unreadNotificationCount: Int = 0,
+    onOpenNotifications: () -> Unit = {}
 ) {
     val palette = remember(isDarkMode) { switchPaletteFor(isDarkMode) }
     val context = LocalContext.current
@@ -370,6 +372,14 @@ fun NintendoSwitchTopHeaderBar(
                     AdminRoleBadge(size = 22.dp)
                 }
             }
+
+            NotificationBellButton(
+                unreadCount = unreadNotificationCount,
+                tint = palette.primaryText,
+                onClick = onOpenNotifications,
+                buttonSize = 30.dp,
+                iconSize = 18.dp
+            )
 
             // Quick Light/Dark Switch icon right in the top bar for instant toggling too
             Box(

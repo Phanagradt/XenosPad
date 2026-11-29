@@ -96,6 +96,7 @@ import com.example.ui.components.AdminRoleGoldDeep
 import com.example.ui.components.AdminRoleGoldLight
 import com.example.ui.components.CosmeticItemPreviewTile
 import com.example.ui.components.FramedCommunityAvatar
+import com.example.ui.components.ProfileBannerSurface
 import com.example.ui.components.ProfileNameTagChip
 import com.example.ui.components.ProfileRoleCornerBadges
 import com.example.ui.components.ProfileVerificationIconBadge
@@ -420,6 +421,14 @@ private fun AdminItemCreatorTab(
                         AvailabilityPill(availability = availability)
                     }
 
+                    if (itemType == CosmeticItemType.BANNER) {
+                        ProfileBannerSurface(
+                            bannerItem = livePreviewItem,
+                            height = 76.dp,
+                            cornerRadius = 12.dp
+                        )
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -484,8 +493,8 @@ private fun AdminItemCreatorTab(
 
                     // 1. Item Type Selector
                     Text("Item Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        CosmeticItemType.entries.forEach { t ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(CosmeticItemType.entries) { t ->
                             FilterChip(
                                 selected = itemType == t,
                                 onClick = { itemType = t },
@@ -535,6 +544,7 @@ private fun AdminItemCreatorTab(
                                 when (itemType) {
                                     CosmeticItemType.FRAME -> "e.g., Golden Aura Frame"
                                     CosmeticItemType.NAME_TAG -> "e.g., Founder Tag"
+                                    CosmeticItemType.BANNER -> "e.g., Neon Horizon Banner"
                                     CosmeticItemType.VERIFICATION_ICON -> "e.g., Pro Creator Star"
                                 }
                             )
@@ -555,12 +565,12 @@ private fun AdminItemCreatorTab(
                     )
 
                     // Type-specific fields
-                    if (itemType == CosmeticItemType.NAME_TAG) {
+                    if (itemType == CosmeticItemType.NAME_TAG || itemType == CosmeticItemType.BANNER) {
                         OutlinedTextField(
                             value = tagText,
                             onValueChange = { tagText = it.take(24) },
-                            label = { Text("Badge Text") },
-                            placeholder = { Text("e.g., FOUNDER, VIP, DBD PRO") },
+                            label = { Text(if (itemType == CosmeticItemType.BANNER) "Banner Caption (Optional)" else "Badge Text") },
+                            placeholder = { Text(if (itemType == CosmeticItemType.BANNER) "e.g., NEON HORIZON" else "e.g., FOUNDER, VIP, DBD PRO") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -680,7 +690,11 @@ private fun AdminItemCreatorTab(
                                 secondaryColorHex,
                                 textColorHex,
                                 borderWidthDp,
-                                if (itemType == CosmeticItemType.NAME_TAG) tagText.ifBlank { name.ifBlank { "VIP" } } else "",
+                                if (itemType == CosmeticItemType.NAME_TAG || itemType == CosmeticItemType.BANNER) {
+                                    tagText.ifBlank { name.ifBlank { "VIP" } }
+                                } else {
+                                    ""
+                                },
                                 iconPreset,
                                 pickedImageUri
                             ) {

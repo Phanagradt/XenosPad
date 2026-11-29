@@ -22,19 +22,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -48,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.cloud.CloudUserInfo
+import com.example.cloud.WorkshopLayoutItem
 import com.example.model.BindingDomain
 import com.example.model.ControllerProfile
 import com.example.model.GameGenre
@@ -68,8 +71,12 @@ import com.example.model.ProfileTemplate
 import com.example.ui.CloudSaveUiState
 import com.example.ui.ShareCodeUiState
 import com.example.ui.components.CloudSaveCompactBanner
+import com.example.ui.components.PlatformFeatureCard
+import com.example.ui.components.PlatformFeatureHeader
+import com.example.ui.components.PlatformSegmentedTabs
 import com.example.ui.components.ShareCodeExportDialog
 import com.example.ui.components.ShareCodeImportDialog
+import com.example.ui.components.rememberPlatformFeaturePalette
 import com.example.ui.theme.MacroViolet
 import com.example.ui.theme.TacticalCyan
 import com.example.ui.theme.TurboAmber
@@ -81,6 +88,10 @@ fun ProfilesScreen(
     cloudUser: CloudUserInfo?,
     cloudSyncState: CloudSaveUiState,
     shareCodeState: ShareCodeUiState,
+    workshopLayouts: List<WorkshopLayoutItem> = emptyList(),
+    likedWorkshopLayoutIds: Set<String> = emptySet(),
+    isLayoutWorkshopLoading: Boolean = false,
+    isPublishingLayout: Boolean = false,
     onCloudSignIn: () -> Unit,
     onCloudSyncNow: () -> Unit,
     onCreateShareCode: (ControllerProfile) -> Unit,
@@ -93,14 +104,23 @@ fun ProfilesScreen(
     onCreateProfile: (name: String, gameTitle: String, genre: GameGenre, template: ProfileTemplate) -> Unit,
     onImportJsonClick: () -> Unit,
     onExportProfileClick: (ControllerProfile) -> Unit,
+    onRefreshLayoutWorkshop: () -> Unit = {},
+    onPublishLayoutToWorkshop: (ControllerProfile, String, () -> Unit) -> Unit = { _, _, _ -> },
+    onDownloadWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
+    onToggleLikeWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
+    onDeleteWorkshopLayout: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalNexusStrings.current
+    val palette = rememberPlatformFeaturePalette()
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = My Layouts, 1 = Layout Workshop
     var searchQuery by remember { mutableStateOf("") }
     var selectedGenre by remember { mutableStateOf<GameGenre?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showShareExportDialog by remember { mutableStateOf(false) }
     var showShareImportDialog by remember { mutableStateOf(false) }
+    var uploadingProfile by remember { mutableStateOf<ControllerProfile?>(null) }
+    var showUploadDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(shareCodeState) {
         if (shareCodeState is ShareCodeUiState.Imported) {
@@ -120,7 +140,9 @@ fun ProfilesScreen(
     }
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.pageBrush),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -134,152 +156,197 @@ fun ProfilesScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = strings.profilesTitle,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = strings.profilesSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                onDismissShareCode()
-                                showShareImportDialog = true
-                            },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("profiles_enter_share_code_button")
-                        ) {
-                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.shareCodeEnterButton, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = onImportJsonClick,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("profiles_import_json_button")
-                        ) {
-                            Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.profilesImport, maxLines = 1)
+                PlatformFeatureHeader(
+                    title = strings.profilesTitle,
+                    subtitle = if (activeTab == 0) strings.profilesSubtitle else "Browse, upload & download community layouts",
+                    icon = if (activeTab == 0) Icons.Default.FolderCopy else Icons.Default.Storefront,
+                    trailing = {
+                        if (activeTab == 0) {
+                            IconButton(
+                                onClick = {
+                                    onDismissShareCode()
+                                    showShareImportDialog = true
+                                },
+                                modifier = Modifier.testTag("profiles_enter_share_code_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.QrCode2,
+                                    contentDescription = strings.shareCodeEnterButton,
+                                    tint = palette.accent
+                                )
+                            }
+                            IconButton(
+                                onClick = onImportJsonClick,
+                                modifier = Modifier.testTag("profiles_import_json_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.FileUpload,
+                                    contentDescription = strings.profilesImport,
+                                    tint = palette.textPrimary
+                                )
+                            }
                         }
                     }
-                }
-
-                CloudSaveCompactBanner(
-                    user = cloudUser,
-                    syncState = cloudSyncState,
-                    onSignInClick = onCloudSignIn,
-                    onSyncNowClick = onCloudSyncNow
                 )
 
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text(strings.profilesSearchHint) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profiles_search_input")
+                PlatformSegmentedTabs(
+                    tabs = listOf(
+                        "My Layouts" to Icons.Default.FolderCopy,
+                        "Layout Workshop" to Icons.Default.CloudUpload
+                    ),
+                    selectedIndex = activeTab,
+                    onSelect = { tab ->
+                        activeTab = tab
+                        if (tab == 1 && cloudUser != null) {
+                            onRefreshLayoutWorkshop()
+                        }
+                    },
+                    testTagPrefix = "profiles_tab"
                 )
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FilterChip(
-                            selected = selectedGenre == null,
-                            onClick = { selectedGenre = null },
-                            label = { Text(strings.commonAll) }
-                        )
-                    }
-                    items(GameGenre.entries) { genre ->
-                        FilterChip(
-                            selected = selectedGenre == genre,
-                            onClick = { selectedGenre = if (selectedGenre == genre) null else genre },
-                            label = { Text(genre.displayName) }
-                        )
-                    }
-                }
             }
 
-            if (filtered.isEmpty()) {
-                Box(
+            if (activeTab == 1) {
+                LayoutWorkshopTabContent(
+                    cloudUser = cloudUser,
+                    localProfiles = profiles,
+                    workshopLayouts = workshopLayouts,
+                    likedIds = likedWorkshopLayoutIds,
+                    isLoading = isLayoutWorkshopLoading,
+                    isPublishing = isPublishingLayout,
+                    onSignInClick = onCloudSignIn,
+                    onRefresh = onRefreshLayoutWorkshop,
+                    onOpenUploadPicker = {
+                        uploadingProfile = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+                        showUploadDialog = true
+                    },
+                    onDownloadLayout = onDownloadWorkshopLayout,
+                    onToggleLike = onToggleLikeWorkshopLayout,
+                    onDeleteLayout = onDeleteWorkshopLayout
+                )
+            } else {
+                Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.Gamepad,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = strings.profilesEmptyTitle,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = strings.profilesEmptySub,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    CloudSaveCompactBanner(
+                        user = cloudUser,
+                        syncState = cloudSyncState,
+                        onSignInClick = onCloudSignIn,
+                        onSyncNowClick = onCloudSyncNow
+                    )
+
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text(strings.profilesSearchHint) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = palette.pillShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profiles_search_input")
+                    )
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = selectedGenre == null,
+                                onClick = { selectedGenre = null },
+                                label = { Text(strings.commonAll) }
+                            )
+                        }
+                        items(GameGenre.entries) { genre ->
+                            FilterChip(
+                                selected = selectedGenre == genre,
+                                onClick = { selectedGenre = if (selectedGenre == genre) null else genre },
+                                label = { Text(genre.displayName) }
+                            )
+                        }
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(filtered, key = { it.id }) { profile ->
-                        ProfileCard(
-                            profile = profile,
-                            isActive = profile.id == activeProfileId,
-                            canDelete = profiles.size > 1,
-                            onSetActive = { onSetActive(profile.id) },
-                            onEdit = { onEditProfile(profile.id) },
-                            onShareCode = {
-                                showShareExportDialog = true
-                                if (cloudUser != null) {
-                                    onCreateShareCode(profile)
-                                }
-                            },
-                            onDuplicate = { onDuplicateProfile(profile) },
-                            onExport = { onExportProfileClick(profile) },
-                            onDelete = { onDeleteProfile(profile.id) }
-                        )
+
+                Spacer(Modifier.height(8.dp))
+
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.Gamepad,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = strings.profilesEmptyTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = strings.profilesEmptySub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { profile ->
+                            ProfileCard(
+                                profile = profile,
+                                isActive = profile.id == activeProfileId,
+                                canDelete = profiles.size > 1,
+                                onSetActive = { onSetActive(profile.id) },
+                                onEdit = { onEditProfile(profile.id) },
+                                onUploadWorkshop = {
+                                    if (cloudUser == null) {
+                                        onCloudSignIn()
+                                    } else {
+                                        uploadingProfile = profile
+                                        showUploadDialog = true
+                                    }
+                                },
+                                onShareCode = {
+                                    showShareExportDialog = true
+                                    if (cloudUser != null) {
+                                        onCreateShareCode(profile)
+                                    }
+                                },
+                                onDuplicate = { onDuplicateProfile(profile) },
+                                onExport = { onExportProfileClick(profile) },
+                                onDelete = { onDeleteProfile(profile.id) }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        FloatingActionButton(
-            onClick = { showCreateDialog = true },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp)
-                .testTag("create_profile_fab")
-        ) {
-            Icon(Icons.Default.Add, contentDescription = "Create New Profile")
+        if (activeTab == 0) {
+            FloatingActionButton(
+                onClick = { showCreateDialog = true },
+                containerColor = palette.accent,
+                contentColor = palette.onAccent,
+                shape = palette.pillShape,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp)
+                    .testTag("create_profile_fab")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Create New Profile")
+            }
         }
     }
 
@@ -289,6 +356,21 @@ fun ProfilesScreen(
             onConfirm = { name, game, genre, template ->
                 showCreateDialog = false
                 onCreateProfile(name, game, genre, template)
+            }
+        )
+    }
+
+    if (showUploadDialog) {
+        UploadLayoutToWorkshopDialog(
+            localProfiles = profiles,
+            initialProfile = uploadingProfile,
+            isPublishing = isPublishingLayout,
+            onDismiss = { showUploadDialog = false },
+            onPublish = { chosen, desc ->
+                onPublishLayoutToWorkshop(chosen, desc) {
+                    showUploadDialog = false
+                    activeTab = 1
+                }
             }
         )
     }
@@ -334,13 +416,14 @@ private fun ProfileCard(
     canDelete: Boolean,
     onSetActive: () -> Unit,
     onEdit: () -> Unit,
+    onUploadWorkshop: () -> Unit,
     onShareCode: () -> Unit,
     onDuplicate: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit
 ) {
     val strings = LocalNexusStrings.current
-    val primary = MaterialTheme.colorScheme.primary
+    val palette = rememberPlatformFeaturePalette()
     val gamepadCount = profile.controls.count {
         it.binding.domain == BindingDomain.CONTROLLER || it.binding.domain == BindingDomain.ANALOG_AXIS
     }
@@ -348,157 +431,166 @@ private fun ProfileCard(
     val keyCount = profile.controls.count { it.binding.domain == BindingDomain.KEYBOARD }
     val comboCount = profile.controls.count { it.binding.domain == BindingDomain.COMBO }
 
-    Card(
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = if (isActive) 1.5.dp else 1.dp,
-                color = if (isActive) primary else MaterialTheme.colorScheme.outlineVariant,
-                shape = MaterialTheme.shapes.large
-            )
-            .testTag("profile_card_${profile.id}")
+    PlatformFeatureCard(
+        highlighted = isActive,
+        modifier = Modifier.testTag("profile_card_${profile.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = profile.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (isActive) {
-                            Surface(
-                                color = primary.copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = strings.commonActive,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = primary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = "${profile.gameTitle} • ${profile.genre.displayName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = profile.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-
-                Row {
-                    IconButton(
-                        onClick = onShareCode,
-                        modifier = Modifier.testTag("share_code_profile_${profile.id}")
-                    ) {
-                        Icon(
-                            Icons.Default.QrCode2,
-                            contentDescription = strings.shareCodeAction,
-                            tint = TacticalCyan
-                        )
-                    }
-                    IconButton(
-                        onClick = onDuplicate,
-                        modifier = Modifier.testTag("duplicate_profile_${profile.id}")
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate Profile")
-                    }
-                    IconButton(
-                        onClick = onExport,
-                        modifier = Modifier.testTag("export_profile_${profile.id}")
-                    ) {
-                        Icon(Icons.Default.FileDownload, contentDescription = "Export JSON")
-                    }
-                    if (canDelete) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.testTag("delete_profile_${profile.id}")
+                    if (isActive) {
+                        Surface(
+                            color = palette.accent.copy(alpha = 0.2f),
+                            shape = palette.pillShape
                         ) {
-                            Icon(
-                                Icons.Default.DeleteOutline,
-                                contentDescription = strings.commonDelete,
-                                tint = MaterialTheme.colorScheme.error
+                            Text(
+                                text = strings.commonActive,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
                 }
+                Text(
+                    text = "${profile.gameTitle} • ${profile.genre.displayName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(120.dp)
-                        .height(68.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF0A0F18))
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+            Row {
+                IconButton(
+                    onClick = onUploadWorkshop,
+                    modifier = Modifier.testTag("upload_workshop_profile_${profile.id}")
                 ) {
-                    ProfileMiniMapCanvas(
-                        profile = profile,
-                        modifier = Modifier.fillMaxSize()
+                    Icon(
+                        Icons.Default.CloudUpload,
+                        contentDescription = "Upload to Layout Workshop",
+                        tint = palette.accent
                     )
                 }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                IconButton(
+                    onClick = onShareCode,
+                    modifier = Modifier.testTag("share_code_profile_${profile.id}")
                 ) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (gamepadCount > 0) item { StatBadge("$gamepadCount PAD", primary) }
-                        if (mouseCount > 0) item { StatBadge("$mouseCount MSE", TurboAmber) }
-                        if (keyCount > 0) item { StatBadge("$keyCount KEY", TacticalCyan) }
-                        if (comboCount > 0) item { StatBadge("$comboCount MACRO", MacroViolet) }
+                    Icon(
+                        Icons.Default.QrCode2,
+                        contentDescription = strings.shareCodeAction,
+                        tint = TacticalCyan
+                    )
+                }
+                IconButton(
+                    onClick = onDuplicate,
+                    modifier = Modifier.testTag("duplicate_profile_${profile.id}")
+                ) {
+                    Icon(
+                        Icons.Default.ContentCopy,
+                        contentDescription = "Duplicate Profile",
+                        tint = palette.textSecondary
+                    )
+                }
+                IconButton(
+                    onClick = onExport,
+                    modifier = Modifier.testTag("export_profile_${profile.id}")
+                ) {
+                    Icon(
+                        Icons.Default.FileDownload,
+                        contentDescription = "Export JSON",
+                        tint = palette.textSecondary
+                    )
+                }
+                if (canDelete) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_profile_${profile.id}")
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = strings.commonDelete,
+                            tint = MaterialTheme.colorScheme.error
+                        )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!isActive) {
-                            OutlinedButton(
-                                onClick = onSetActive,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("activate_profile_${profile.id}")
-                            ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.profilesArm)
-                            }
-                        }
-                        Button(
-                            onClick = onEdit,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = primary
-                            ),
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(120.dp)
+                    .height(68.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF0A0F18))
+                    .border(1.dp, palette.cardBorder, RoundedCornerShape(10.dp))
+            ) {
+                ProfileMiniMapCanvas(
+                    profile = profile,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (gamepadCount > 0) item { StatBadge("$gamepadCount PAD", palette.accent) }
+                    if (mouseCount > 0) item { StatBadge("$mouseCount MSE", TurboAmber) }
+                    if (keyCount > 0) item { StatBadge("$keyCount KEY", TacticalCyan) }
+                    if (comboCount > 0) item { StatBadge("$comboCount MACRO", MacroViolet) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!isActive) {
+                        OutlinedButton(
+                            onClick = onSetActive,
+                            shape = palette.pillShape,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .testTag("edit_profile_${profile.id}")
+                                .testTag("activate_profile_${profile.id}")
                         ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(strings.commonEdit)
+                            Text(strings.profilesArm)
                         }
+                    }
+                    Button(
+                        onClick = onEdit,
+                        shape = palette.pillShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent.copy(alpha = 0.2f),
+                            contentColor = palette.accent
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("edit_profile_${profile.id}")
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.commonEdit, fontWeight = FontWeight.Bold)
                     }
                 }
             }

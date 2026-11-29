@@ -78,6 +78,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -135,6 +136,7 @@ import com.example.model.PhysicalControllerConfig
 import com.example.model.StickerPreset
 import com.example.model.WebRtcStreamStats
 import com.example.model.WebStreamQualityConfig
+import com.example.service.GfnQueueKeeperService
 import com.example.service.PerformanceMonitor
 import com.example.service.ScreenCaptureService
 import com.example.ui.components.CommandPickerSheetContent
@@ -203,6 +205,23 @@ class XenosWebPlayerActivity : ComponentActivity() {
     private val _inGameStream = MutableStateFlow(false)
     private val inGameStream = _inGameStream.asStateFlow()
 
+    private val _isInGfnQueue = MutableStateFlow(false)
+    private val isInGfnQueue = _isInGfnQueue.asStateFlow()
+
+    private val _queueGamersAhead = MutableStateFlow(-1)
+    private val queueGamersAhead = _queueGamersAhead.asStateFlow()
+
+    private val _queueStatusText = MutableStateFlow("")
+    private val queueStatusText = _queueStatusText.asStateFlow()
+
+    private val _showAutoWaitQueuePrompt = MutableStateFlow(false)
+    private val showAutoWaitQueuePrompt = _showAutoWaitQueuePrompt.asStateFlow()
+
+    private val _backgroundQueueKeeperEnabled = MutableStateFlow(false)
+    private val backgroundQueueKeeperEnabled = _backgroundQueueKeeperEnabled.asStateFlow()
+
+    private var queuePromptAnsweredForSession = false
+
     private var mouseButtonMask: Int = 0
     private var mouseDownTimeMs: Long = 0L
     private var mouseHoverEntered: Boolean = false
@@ -261,6 +280,7 @@ class XenosWebPlayerActivity : ComponentActivity() {
                 if (!_inGameStream.value) {
                     _inGameStream.value = true
                     _mouseCursorState.value = _mouseCursorState.value.copy(visible = false)
+                    handleQueueCompletedIfNeeded()
                 }
             }
         }
@@ -271,6 +291,78 @@ class XenosWebPlayerActivity : ComponentActivity() {
             if (active) {
                 mouseHoverEntered = false
                 _mouseCursorState.value = _mouseCursorState.value.copy(visible = false)
+                handleQueueCompletedIfNeeded()
+            }
+        }
+
+        @JavascriptInterface
+        fun onQueueStateChanged(inQueue: Boolean, gamersAhead: Int, statusText: String) {
+            runOnUiThread {
+                val prevInQueue = _isInGfnQueue.value
+                _isInGfnQueue.value = inQueue
+                _queueGamersAhead.value = gamersAhead
+                _queueStatusText.value = statusText
+
+                if (inQueue && !BetterGfnScriptEngine.isXboxCloudUrl(_activeServiceUrl.value)) {
+                    if (_backgroundQueueKeeperEnabled.value) {
+                        GfnQueueKeeperService.startOrUpdate(applicationContext, gamersAhead, statusText)
+                    } else if (!queuePromptAnsweredForSession) {
+                        if (latestWebConfig.autoWaitInGfnQueue) {
+                            queuePromptAnsweredForSession = true
+                            activateBackgroundQueueKeeper(gamersAhead, statusText, moveToBackground = false)
+                        } else {
+                            _showAutoWaitQueuePrompt.value = true
+                        }
+                    }
+                } else if (!inQueue && prevInQueue) {
+                    queuePromptAnsweredForSession = false
+                    _showAutoWaitQueuePrompt.value = false
+                    if (_backgroundQueueKeeperEnabled.value) {
+                        if (_inGameStream.value) {
+                            handleQueueCompletedIfNeeded()
+                        } else {
+                            deactivateBackgroundQueueKeeper()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun activateBackgroundQueueKeeper(
+        gamersAhead: Int,
+        statusText: String,
+        moveToBackground: Boolean
+    ) {
+        _backgroundQueueKeeperEnabled.value = true
+        _showAutoWaitQueuePrompt.value = false
+        evalJs("window.__xenosQueueKeeperActive = true;")
+        GfnQueueKeeperService.startOrUpdate(applicationContext, gamersAhead, statusText)
+        Toast.makeText(
+            this,
+            "Auto-Wait ON • Queue count is live in your notification bar",
+            Toast.LENGTH_SHORT
+        ).show()
+        if (moveToBackground) {
+            moveTaskToBack(true)
+        }
+    }
+
+    private fun deactivateBackgroundQueueKeeper() {
+        _backgroundQueueKeeperEnabled.value = false
+        evalJs("window.__xenosQueueKeeperActive = false;")
+        GfnQueueKeeperService.stop(applicationContext)
+    }
+
+    private fun handleQueueCompletedIfNeeded() {
+        runOnUiThread {
+            _isInGfnQueue.value = false
+            _showAutoWaitQueuePrompt.value = false
+            queuePromptAnsweredForSession = false
+            if (_backgroundQueueKeeperEnabled.value) {
+                _backgroundQueueKeeperEnabled.value = false
+                evalJs("window.__xenosQueueKeeperActive = false;")
+                GfnQueueKeeperService.notifyRigReadyAndStop(applicationContext)
             }
         }
     }
@@ -369,12 +461,19 @@ class XenosWebPlayerActivity : ComponentActivity() {
                 applyLiveStyleAndBootstrap(effectiveSettings)
             }
 
+            val isInQueue by isInGfnQueue.collectAsStateWithLifecycle()
+            val gamersAhead by queueGamersAhead.collectAsStateWithLifecycle()
+            val queueStatus by queueStatusText.collectAsStateWithLifecycle()
+            val showQueuePrompt by showAutoWaitQueuePrompt.collectAsStateWithLifecycle()
+            val isQueueKeeperActive by backgroundQueueKeeperEnabled.collectAsStateWithLifecycle()
+
             CompositionLocalProvider(LocalNexusStrings provides localizedStrings) {
                 NexusPadTheme(
                     darkTheme = effectiveSettings.darkTheme,
                     colorSchemeConfig = effectiveSettings.colorScheme,
                     fontConfig = effectiveSettings.fontConfig
                 ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
                     WebPlayerScreenContent(
                         settings = effectiveSettings,
                         activeProfile = activeProfile,
@@ -567,8 +666,117 @@ class XenosWebPlayerActivity : ComponentActivity() {
                         onResetInputs = {
                             InputBridge.releaseAll()
                         },
-                        onExit = { finish() }
+                        onExit = {
+                            deactivateBackgroundQueueKeeper()
+                            finish()
+                        }
                     )
+
+                    // Live floating pill when waiting in queue with Background Keeper active
+                    if (isInQueue && isQueueKeeperActive) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xE6101B27),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp)
+                                .border(1.dp, Color(0xFF76B900), RoundedCornerShape(999.dp))
+                                .testTag("gfn_queue_keeper_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = if (gamersAhead > 0) {
+                                        "BG QUEUE • $gamersAhead ahead"
+                                    } else {
+                                        "BG QUEUE • Waiting for rig"
+                                    },
+                                    color = Color(0xFF9AF200),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                TextButton(
+                                    onClick = { moveTaskToBack(true) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Text("Minimize", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                TextButton(
+                                    onClick = { deactivateBackgroundQueueKeeper() },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Text("Stop", color = Color(0xFFFF6B81), fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    // GeForce NOW Queue Prompt: "Auto wait in queue?"
+                    if (showQueuePrompt) {
+                        val queueLine = when {
+                            gamersAhead > 1 -> "$gamersAhead gamers ahead of you."
+                            gamersAhead == 1 -> "1 gamer ahead of you."
+                            queueStatus.isNotBlank() -> queueStatus
+                            else -> "GeForce NOW placed you in a queue."
+                        }
+                        AlertDialog(
+                            onDismissRequest = {
+                                queuePromptAnsweredForSession = true
+                                _showAutoWaitQueuePrompt.value = false
+                            },
+                            title = {
+                                Text(
+                                    text = "Auto wait in queue?",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "$queueLine Keep GeForce NOW running in the background with a live queue counter in your notification bar so it won't close while you use other apps?",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Text(
+                                        text = "Tip: You can enable \"Auto-Wait in GeForce NOW Queue\" in Settings → System so you won't be asked every time.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        queuePromptAnsweredForSession = true
+                                        activateBackgroundQueueKeeper(
+                                            gamersAhead = gamersAhead,
+                                            statusText = queueStatus,
+                                            moveToBackground = true
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("gfn_queue_auto_wait_yes")
+                                ) {
+                                    Text("Yes, Wait in Background")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = {
+                                        queuePromptAnsweredForSession = true
+                                        _showAutoWaitQueuePrompt.value = false
+                                    },
+                                    modifier = Modifier.testTag("gfn_queue_auto_wait_no")
+                                ) {
+                                    Text("No, Stay Here")
+                                }
+                            }
+                        )
+                    }
+                    }
                 }
             }
         }
@@ -589,11 +797,15 @@ class XenosWebPlayerActivity : ComponentActivity() {
         InputBridge.releaseAll()
         gyroAimEngine.stop()
         performanceMonitor.stop()
-        mainWebView?.onPause()
+        // Keep WebView JS/WebSocket timers alive when Background Queue Keeper is active!
+        if (!_backgroundQueueKeeperEnabled.value) {
+            mainWebView?.onPause()
+        }
         runCatching { CookieManager.getInstance().flush() }
     }
 
     override fun onDestroy() {
+        deactivateBackgroundQueueKeeper()
         InputBridge.releaseAll()
         InputBridge.attachWebInputSink(null)
         gyroAimEngine.stop()

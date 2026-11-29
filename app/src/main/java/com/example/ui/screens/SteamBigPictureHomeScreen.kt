@@ -87,6 +87,9 @@ import com.example.model.GfnRegionPreset
 import com.example.model.PinnedGame
 import com.example.model.WebStreamQualityConfig
 import com.example.ui.SystemReadiness
+import com.example.ui.components.PinnedGameBannerArt
+import com.example.ui.components.PinnedGameEditorDialog
+import com.example.ui.components.PinnedGameLogoArt
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.update.UpdateUiState
 import com.example.util.ButtonImageCodec
@@ -151,8 +154,8 @@ private sealed interface SteamShelfItem {
     ) : SteamShelfItem {
         override val key = "shelf_pin_${game.id}"
         override val title = game.title
-        override val statusLine = "PINNED GAME  •  REGION: ${game.regionPreset.shortCode}"
-        override val badgeTag = "GFN PIN"
+        override val statusLine = "${game.platform.shortLabel.uppercase()}  •  REGION: ${game.regionPreset.shortCode}"
+        override val badgeTag = game.platform.shortLabel.uppercase()
         override val ambientTopColor = PIN_AMBIENT_PALETTE[paletteIndex % PIN_AMBIENT_PALETTE.size]
         override val coverGradient = PIN_COVER_GRADIENTS[paletteIndex % PIN_COVER_GRADIENTS.size]
         override val accentColor = PIN_ACCENT_COLORS[paletteIndex % PIN_ACCENT_COLORS.size]
@@ -311,6 +314,7 @@ fun SteamBigPictureHomeScreen(
 
     var selectedBottomTab by remember { mutableIntStateOf(0) } // 0 = WHAT'S NEW, 1 = COMMUNITY, 2 = DECK TOOLS
     var showAddPinDialog by remember { mutableStateOf(false) }
+    var editingPinnedGame by remember { mutableStateOf<PinnedGame?>(null) }
 
     val ambientColor by animateColorAsState(
         targetValue = focusedItem.ambientTopColor,
@@ -714,13 +718,20 @@ fun SteamBigPictureHomeScreen(
                             }
 
                             if (focusedItem is SteamShelfItem.PinnedGameItem) {
-                                TextButton(
-                                    onClick = {
-                                        onDeletePinnedGame(focusedItem.game.id)
-                                        focusedIndex = 0
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    TextButton(
+                                        onClick = { editingPinnedGame = focusedItem.game }
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Edit pinned game", tint = SteamFocusCyan, modifier = Modifier.size(16.dp))
                                     }
-                                ) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Unpin", tint = Color(0xFFE07070), modifier = Modifier.size(16.dp))
+                                    TextButton(
+                                        onClick = {
+                                            onDeletePinnedGame(focusedItem.game.id)
+                                            focusedIndex = 0
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Unpin", tint = Color(0xFFE07070), modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }
@@ -832,19 +843,35 @@ fun SteamBigPictureHomeScreen(
     }
 
     if (showAddPinDialog) {
-        SteamQuickPinGameDialog(
+        PinnedGameEditorDialog(
+            existing = null,
+            profiles = allProfiles,
+            filterState = filterState,
             defaultRegion = webPlayerConfig.regionPreset,
             onDismiss = { showAddPinDialog = false },
-            onSave = { title, region ->
-                onSavePinnedGame(
-                    PinnedGame(
-                        id = UUID.randomUUID().toString(),
-                        title = title.trim(),
-                        regionPreset = region,
-                        profileId = activeProfile?.id ?: allProfiles.firstOrNull()?.id.orEmpty()
-                    )
-                )
+            onSave = { pinned ->
+                onSavePinnedGame(pinned)
                 showAddPinDialog = false
+            },
+            onDelete = null
+        )
+    }
+
+    editingPinnedGame?.let { target ->
+        PinnedGameEditorDialog(
+            existing = target,
+            profiles = allProfiles,
+            filterState = filterState,
+            defaultRegion = webPlayerConfig.regionPreset,
+            onDismiss = { editingPinnedGame = null },
+            onSave = { updated ->
+                onSavePinnedGame(updated)
+                editingPinnedGame = null
+            },
+            onDelete = {
+                onDeletePinnedGame(target.id)
+                editingPinnedGame = null
+                focusedIndex = 0
             }
         )
     }
@@ -877,8 +904,39 @@ private fun SteamCarouselCapsule(
             .clickable(onClick = onClick)
             .testTag("steam_carousel_item_${item.key}")
     ) {
-        // Use hero artwork backdrop for GeForce NOW main tile so it looks rich like game cover art
-        if (item is SteamShelfItem.WebPlayHero) {
+        val pinnedGame = (item as? SteamShelfItem.PinnedGameItem)?.game
+        val hasPinnedArt = if (isFocused) {
+            pinnedGame?.resolvedBannerModel() != null
+        } else {
+            pinnedGame?.resolvedLogoModel() != null
+        }
+
+        // Render aspect-aware pinned game artwork: landscape banner when focused, 1:1 logo when unfocused
+        if (pinnedGame != null && hasPinnedArt) {
+            if (isFocused) {
+                PinnedGameBannerArt(
+                    game = pinnedGame,
+                    showBottomScrim = true,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                PinnedGameLogoArt(
+                    game = pinnedGame,
+                    fallbackIcon = item.icon,
+                    logoPadding = 8.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color(0x33000000), Color(0xCC06090F))
+                            )
+                        )
+                )
+            }
+        } else if (item is SteamShelfItem.WebPlayHero) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_cockpit),
                 contentDescription = item.title,
@@ -1014,20 +1072,22 @@ private fun SteamCarouselCapsule(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(item.accentColor.copy(alpha = 0.22f))
-                        .border(1.dp, item.accentColor.copy(alpha = 0.7f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (!hasPinnedArt) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(item.accentColor.copy(alpha = 0.22f))
+                            .border(1.dp, item.accentColor.copy(alpha = 0.7f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
                 Text(

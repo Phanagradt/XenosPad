@@ -50,7 +50,10 @@
         "verifiedRole": { "type": "boolean" },
         "equippedFrameId": { "type": "string" },
         "equippedNameTagId": { "type": "string" },
+        "equippedBannerId": { "type": "string" },
         "equippedVerificationIconId": { "type": "string" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -58,12 +61,12 @@
     },
     "CosmeticItem": {
       "title": "CosmeticItem",
-      "description": "Admin-created custom profile frame, name tag, or verification icon.",
+      "description": "Admin-created custom profile frame, name tag, profile banner, or verification icon.",
       "type": "object",
       "properties": {
         "name": { "type": "string" },
         "description": { "type": "string" },
-        "type": { "type": "string", "enum": ["FRAME", "NAME_TAG", "VERIFICATION_ICON"] },
+        "type": { "type": "string", "enum": ["FRAME", "NAME_TAG", "BANNER", "VERIFICATION_ICON"] },
         "availability": { "type": "string", "enum": ["FREE_SHOP", "EXCLUSIVE"] },
         "primaryColorHex": { "type": "integer" },
         "secondaryColorHex": { "type": "integer" },
@@ -263,6 +266,86 @@
         "ownerId", "authorName", "topic", "title", "body",
         "likesCount", "commentsCount", "createdAt"
       ]
+    },
+    "WorkshopLayout": {
+      "title": "WorkshopLayout",
+      "description": "Community-uploaded controller/keyboard layout published to the Profiles Layout Workshop.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorAvatarBase64": { "type": "string" },
+        "name": { "type": "string" },
+        "gameTitle": { "type": "string" },
+        "genre": { "type": "string" },
+        "description": { "type": "string" },
+        "globalOpacity": { "type": "number" },
+        "gridSnap": { "type": "boolean" },
+        "controls": { "type": "array" },
+        "published": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "downloadsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "authorName", "name", "gameTitle", "genre", "description",
+        "globalOpacity", "gridSnap", "controls", "published",
+        "likesCount", "downloadsCount", "createdAt", "updatedAt"
+      ]
+    },
+    "FollowRecord": {
+      "title": "FollowRecord",
+      "description": "Follower/Following edge between a fan and a creator.",
+      "type": "object",
+      "properties": {
+        "followerUid": { "type": "string" },
+        "creatorUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerUid", "creatorUid", "createdAt"]
+    },
+    "CreatorNotification": {
+      "title": "CreatorNotification",
+      "description": "Inbox notification delivered when a followed creator publishes new workshop content or someone follows you.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderAvatarBase64": { "type": "string" },
+        "type": { "type": "string", "enum": ["NEW_BUTTON_THEME", "NEW_APP_THEME", "NEW_LAYOUT", "NEW_POST", "NEW_FOLLOWER"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "targetId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "senderUid", "senderName", "type", "title", "body", "read", "createdAt"]
+    },
+    "AppThemeWorkshopItem": {
+      "title": "AppThemeWorkshopItem",
+      "description": "Community-created Custom App Theme with resizable menu shortcuts and per-feature styling published to Workshop.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorAvatarBase64": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "basePlatformTheme": { "type": "string" },
+        "themeJson": { "type": "string" },
+        "published": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "downloadsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "authorName", "name", "description", "basePlatformTheme",
+        "themeJson", "published", "likesCount", "downloadsCount", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -282,17 +365,29 @@
       "schema": { "$ref": "#/entities/FavoriteTheme" },
       "description": "User-owned favorited Button Theme Workshop IDs."
     },
+    "/users/{userId}/following/{creatorId}": {
+      "schema": { "$ref": "#/entities/FollowRecord" },
+      "description": "Creators followed by this user."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/CreatorNotification" },
+      "description": "User notification inbox for followed creator releases and new followers."
+    },
     "/public_profiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },
-      "description": "Public community profiles with custom username, bio, uploaded avatar, roles, and equipped cosmetics."
+      "description": "Public community profiles with custom username, bio, uploaded avatar, roles, equipped cosmetics, and follower counts."
     },
     "/public_profiles/{userId}/owned_items/{itemId}": {
       "schema": { "$ref": "#/entities/OwnedCosmeticItem" },
       "description": "Cosmetic items claimed from the Free Shop or granted exclusively by the primary admin."
     },
+    "/public_profiles/{userId}/followers/{followerUid}": {
+      "schema": { "$ref": "#/entities/FollowRecord" },
+      "description": "Users following this creator."
+    },
     "/cosmetic_items/{itemId}": {
       "schema": { "$ref": "#/entities/CosmeticItem" },
-      "description": "Admin-created profile frames, name tags, and verification icons."
+      "description": "Admin-created profile frames, name tags, banners, and verification icons."
     },
     "/shared_layouts/{shareCode}": {
       "schema": { "$ref": "#/entities/SharedLayout" },
@@ -309,6 +404,14 @@
     "/button_themes/{themeId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/WorkshopComment" },
       "description": "Community comments on button themes."
+    },
+    "/app_themes/{themeId}": {
+      "schema": { "$ref": "#/entities/AppThemeWorkshopItem" },
+      "description": "Published custom app themes in the App Themes Workshop."
+    },
+    "/app_themes/{themeId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/LikeRecord" },
+      "description": "Per-user like records for app themes."
     },
     "/profile_clips/{clipId}": {
       "schema": { "$ref": "#/entities/ProfileClip" },
@@ -329,6 +432,14 @@
     "/community_posts/{postId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/WorkshopComment" },
       "description": "Replies and comments on community posts."
+    },
+    "/layout_workshop/{layoutId}": {
+      "schema": { "$ref": "#/entities/WorkshopLayout" },
+      "description": "Published community controller layouts browsable and downloadable inside Workshop."
+    },
+    "/layout_workshop/{layoutId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/LikeRecord" },
+      "description": "Per-user like records for Layout Workshop items."
     }
   }
 }

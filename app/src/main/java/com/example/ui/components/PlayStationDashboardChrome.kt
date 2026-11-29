@@ -99,7 +99,9 @@ fun Ps5TopHeaderBar(
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenProfile: () -> Unit,
-    onOpenAdminPanel: () -> Unit
+    onOpenAdminPanel: () -> Unit,
+    unreadNotificationCount: Int = 0,
+    onOpenNotifications: () -> Unit = {}
 ) {
     val clockLabel = remember {
         SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
@@ -185,6 +187,13 @@ fun Ps5TopHeaderBar(
                         AdminRoleBadge(size = 22.dp)
                     }
                 }
+                NotificationBellButton(
+                    unreadCount = unreadNotificationCount,
+                    tint = Color.White,
+                    onClick = onOpenNotifications,
+                    buttonSize = 32.dp,
+                    iconSize = 19.dp
+                )
                 IconButton(
                     onClick = onOpenSearch,
                     modifier = Modifier

@@ -103,6 +103,10 @@ fun buildControlBadgeText(
     if (control.behavior == TriggerBehavior.TURBO) {
         if (isNotEmpty()) append(" • ")
         append("${control.turboRateHz}Hz")
+    } else if (control.behavior == TriggerBehavior.HOLD_AIM_RELEASE_FIRE) {
+        val fireLabel = (control.releaseBinding ?: InputBridge.defaultReleaseFireBindingFor(control.binding)).codeLabel
+        if (isNotEmpty()) append(" → ")
+        append(fireLabel)
     }
 }
 
@@ -200,6 +204,9 @@ fun VirtualControlCanvasItem(
                             TriggerBehavior.HOLD -> {
                                 InputBridge.pressControl(currentControl.id, currentControl.label, currentControl.binding)
                             }
+                            TriggerBehavior.HOLD_AIM_RELEASE_FIRE -> {
+                                InputBridge.pressControl(currentControl.id, currentControl.label, currentControl.binding)
+                            }
                             TriggerBehavior.TOGGLE -> {
                                 InputBridge.toggleControl(currentControl.id, currentControl.label, currentControl.binding)
                             }
@@ -212,6 +219,17 @@ fun VirtualControlCanvasItem(
                         when (currentControl.behavior) {
                             TriggerBehavior.HOLD -> {
                                 InputBridge.releaseControl(currentControl.id, currentControl.label, currentControl.binding)
+                            }
+                            TriggerBehavior.HOLD_AIM_RELEASE_FIRE -> {
+                                val fireBinding = currentControl.releaseBinding
+                                    ?: InputBridge.defaultReleaseFireBindingFor(currentControl.binding)
+                                InputBridge.triggerReleaseFireAndEndAim(
+                                    controlId = currentControl.id,
+                                    sourceLabel = currentControl.label,
+                                    aimBinding = currentControl.binding,
+                                    fireBinding = fireBinding,
+                                    pulseMs = currentControl.releasePulseMs.toLong()
+                                )
                             }
                             TriggerBehavior.TURBO -> {
                                 isTurboHolding = false

@@ -249,7 +249,7 @@ def build_release_body() -> str:
     lines.append(f"## XenosPad v{version_name}")
     lines.append("")
     lines.append(
-        f"Download `{apk_name}` below (or update directly inside **XenosPad → Setup → App Updates** without uninstalling)."
+        f"Download `{apk_name}` below, or update directly inside **XenosPad → Settings → Updates** without uninstalling."
     )
     lines.append("")
     meta_parts = [f"`v{version_name}`"]
@@ -261,22 +261,13 @@ def build_release_body() -> str:
         lines.append(f"**Signing SHA-256:** `{cert_sha256}`")
     lines.append("")
 
-    if prev_tag:
-        lines.append(f"## What's New in v{version_name} (since `{prev_tag}`)")
-    else:
-        lines.append(f"## What's New in v{version_name}")
+    lines.append(f"## What's New in v{version_name}")
     lines.append("")
 
     if has_fresh_manual_notes:
         manual_text = notes_path.read_text(encoding="utf-8").strip()
         lines.append(manual_text)
         lines.append("")
-        if commits:
-            lines.append("### Commits in This Version")
-            for msg in commits:
-                _, formatted = classify_commit(msg)
-                lines.append(f"- {formatted}")
-            lines.append("")
     else:
         all_generic = bool(commits) and all(GENERIC_COMMIT_RE.match(c.strip()) for c in commits)
         if all_generic:

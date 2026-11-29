@@ -15,6 +15,7 @@ import com.example.model.AppLanguage
 import com.example.model.AppPlatformTheme
 import com.example.model.ControllerNotation
 import com.example.model.CrosshairSettings
+import com.example.model.CustomAppThemeConfig
 import com.example.model.FloatingBubbleConfig
 import com.example.model.FloatingBubbleStyle
 import com.example.model.GameFilterState
@@ -87,7 +88,9 @@ data class OverlaySettings(
     val nintendoSwitchDarkMode: Boolean = false,
     val hasCompletedOnboarding: Boolean = false,
     val localDisplayName: String = "",
-    val savedPcHosts: List<SavedPcHost> = emptyList()
+    val savedPcHosts: List<SavedPcHost> = emptyList(),
+    val activeCustomAppTheme: CustomAppThemeConfig? = null,
+    val savedCustomAppThemes: List<CustomAppThemeConfig> = emptyList()
 ) {
     val hapticsEnabled: Boolean
         get() = vibrationMode != VibrationMode.NONE
@@ -112,6 +115,9 @@ class PreferencesRepository(private val context: Context) {
     private val pinnedGamesAdapter = moshi.adapter<List<PinnedGame>>(pinnedGamesListType)
     private val savedPcHostsListType = Types.newParameterizedType(List::class.java, SavedPcHost::class.java)
     private val savedPcHostsAdapter = moshi.adapter<List<SavedPcHost>>(savedPcHostsListType)
+    private val customAppThemeAdapter = moshi.adapter(CustomAppThemeConfig::class.java)
+    private val customAppThemeListType = Types.newParameterizedType(List::class.java, CustomAppThemeConfig::class.java)
+    private val customAppThemeListAdapter = moshi.adapter<List<CustomAppThemeConfig>>(customAppThemeListType)
 
     private object Keys {
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
@@ -149,6 +155,8 @@ class PreferencesRepository(private val context: Context) {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("has_completed_onboarding")
         val LOCAL_DISPLAY_NAME = stringPreferencesKey("local_display_name")
         val SAVED_PC_HOSTS_JSON = stringPreferencesKey("saved_pc_hosts_json")
+        val ACTIVE_CUSTOM_APP_THEME_JSON = stringPreferencesKey("active_custom_app_theme_json")
+        val SAVED_CUSTOM_APP_THEMES_JSON = stringPreferencesKey("saved_custom_app_themes_json")
     }
 
     val settingsFlow: Flow<OverlaySettings> = context.nexusDataStore.data.map { prefs ->
@@ -192,6 +200,8 @@ class PreferencesRepository(private val context: Context) {
         val physicalController = decodePhysicalController(prefs[Keys.PHYSICAL_CONTROLLER_JSON])
         val pinnedGames = decodePinnedGames(prefs[Keys.PINNED_GAMES_JSON])
         val savedPcHosts = decodeSavedPcHosts(prefs[Keys.SAVED_PC_HOSTS_JSON])
+        val activeCustomAppTheme = decodeCustomAppTheme(prefs[Keys.ACTIVE_CUSTOM_APP_THEME_JSON])
+        val savedCustomAppThemes = decodeSavedCustomAppThemes(prefs[Keys.SAVED_CUSTOM_APP_THEMES_JSON])
 
         val platformThemeName = prefs[Keys.PLATFORM_THEME] ?: AppPlatformTheme.XENOS_DEFAULT.name
         val platformTheme = runCatching { AppPlatformTheme.valueOf(platformThemeName) }
@@ -231,7 +241,9 @@ class PreferencesRepository(private val context: Context) {
             nintendoSwitchDarkMode = prefs[Keys.NINTENDO_SWITCH_DARK_MODE] ?: false,
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             localDisplayName = prefs[Keys.LOCAL_DISPLAY_NAME] ?: "",
-            savedPcHosts = savedPcHosts
+            savedPcHosts = savedPcHosts,
+            activeCustomAppTheme = activeCustomAppTheme,
+            savedCustomAppThemes = savedCustomAppThemes
         )
     }
 
@@ -294,6 +306,16 @@ class PreferencesRepository(private val context: Context) {
     private fun decodeSavedPcHosts(raw: String?): List<SavedPcHost> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching { savedPcHostsAdapter.fromJson(raw) }.getOrNull() ?: emptyList()
+    }
+
+    private fun decodeCustomAppTheme(raw: String?): CustomAppThemeConfig? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { customAppThemeAdapter.fromJson(raw) }.getOrNull()
+    }
+
+    private fun decodeSavedCustomAppThemes(raw: String?): List<CustomAppThemeConfig> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { customAppThemeListAdapter.fromJson(raw) }.getOrNull() ?: emptyList()
     }
 
     suspend fun setVibrationMode(mode: VibrationMode) {
@@ -517,6 +539,33 @@ class PreferencesRepository(private val context: Context) {
         context.nexusDataStore.edit { prefs ->
             prefs[Keys.NINTENDO_SWITCH_DARK_MODE] = dark
             prefs[Keys.APPEARANCE_UPDATED_AT] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun setActiveCustomAppTheme(config: CustomAppThemeConfig?) {
+        context.nexusDataStore.edit { prefs ->
+            if (config == null) {
+                prefs.remove(Keys.ACTIVE_CUSTOM_APP_THEME_JSON)
+            } else {
+                prefs[Keys.ACTIVE_CUSTOM_APP_THEME_JSON] = customAppThemeAdapter.toJson(config)
+                val current = decodeSavedCustomAppThemes(prefs[Keys.SAVED_CUSTOM_APP_THEMES_JSON]).toMutableList()
+                val idx = current.indexOfFirst { it.id == config.id }
+                if (idx >= 0) current[idx] = config else current.add(0, config)
+                prefs[Keys.SAVED_CUSTOM_APP_THEMES_JSON] = customAppThemeListAdapter.toJson(current.take(24))
+            }
+            prefs[Keys.APPEARANCE_UPDATED_AT] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun deleteSavedCustomAppTheme(themeId: String) {
+        context.nexusDataStore.edit { prefs ->
+            val current = decodeSavedCustomAppThemes(prefs[Keys.SAVED_CUSTOM_APP_THEMES_JSON])
+                .filterNot { it.id == themeId }
+            prefs[Keys.SAVED_CUSTOM_APP_THEMES_JSON] = customAppThemeListAdapter.toJson(current)
+            val active = decodeCustomAppTheme(prefs[Keys.ACTIVE_CUSTOM_APP_THEME_JSON])
+            if (active?.id == themeId) {
+                prefs.remove(Keys.ACTIVE_CUSTOM_APP_THEME_JSON)
+            }
         }
     }
 

@@ -12,7 +12,10 @@ import com.example.cloud.CloudLayoutSyncRepository
 import com.example.cloud.CloudUserInfo
 import com.example.cloud.CommunityWorkshopRepository
 import com.example.cloud.GoogleAuthManager
+import com.example.cloud.LayoutWorkshopRepository
 import com.example.cloud.SharedLayoutCodeResult
+import com.example.cloud.SocialAndAppThemeRepository
+import com.example.cloud.WorkshopLayoutItem
 import com.example.data.ButtonThemeLocalStore
 import com.example.data.NexusDatabase
 import com.example.data.OverlaySettings
@@ -30,7 +33,9 @@ import com.example.model.AppFontConfig
 import com.example.model.AppFontPreset
 import com.example.model.AppLanguage
 import com.example.model.AppPlatformTheme
+import com.example.model.AppThemeWorkshopItem
 import com.example.model.BindingDomain
+import com.example.model.BuiltInShopCatalog
 import com.example.model.ButtonThemePreset
 import com.example.model.CapturedMediaItem
 import com.example.model.CommunityTopicPost
@@ -42,9 +47,11 @@ import com.example.model.ControllerNotation
 import com.example.model.ControllerProfile
 import com.example.model.CosmeticItem
 import com.example.model.CosmeticItemType
+import com.example.model.CreatorNotification
 import com.example.model.CrosshairPreset
 import com.example.model.CrosshairSettings
 import com.example.model.CrosshairStyle
+import com.example.model.CustomAppThemeConfig
 import com.example.model.CustomAssetStorage
 import com.example.model.FloatingBubbleConfig
 import com.example.model.FloatingBubbleStyle
@@ -54,6 +61,7 @@ import com.example.model.GameGenre
 import com.example.model.GyroAimConfig
 import com.example.model.InputBinding
 import com.example.model.ItemAvailability
+import com.example.model.NotificationType
 import com.example.model.PerfHudConfig
 import com.example.model.PhysicalControllerConfig
 import com.example.model.PinnedGame
@@ -92,6 +100,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -148,6 +157,8 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     private val themeLocalStore = ButtonThemeLocalStore(application)
     private val cloudRepo by lazy { CloudLayoutSyncRepository(application) }
     private val communityRepo by lazy { CommunityWorkshopRepository(application) }
+    private val layoutWorkshopRepo by lazy { LayoutWorkshopRepository(application) }
+    private val socialAndAppThemeRepo by lazy { SocialAndAppThemeRepository(application) }
     private val firebaseAuth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
 
     val profiles: StateFlow<List<ControllerProfile>> = profileRepo.profiles
@@ -255,8 +266,44 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     private val _isPublishingTheme = MutableStateFlow(false)
     val isPublishingTheme: StateFlow<Boolean> = _isPublishingTheme.asStateFlow()
 
+    // Layout Workshop state (inside Profiles)
+    private val _workshopLayouts = MutableStateFlow<List<WorkshopLayoutItem>>(emptyList())
+    val workshopLayouts: StateFlow<List<WorkshopLayoutItem>> = _workshopLayouts.asStateFlow()
+
+    private val _likedWorkshopLayoutIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedWorkshopLayoutIds: StateFlow<Set<String>> = _likedWorkshopLayoutIds.asStateFlow()
+
+    private val _isLayoutWorkshopLoading = MutableStateFlow(false)
+    val isLayoutWorkshopLoading: StateFlow<Boolean> = _isLayoutWorkshopLoading.asStateFlow()
+
+    private val _isPublishingLayout = MutableStateFlow(false)
+    val isPublishingLayout: StateFlow<Boolean> = _isPublishingLayout.asStateFlow()
+
+    // App Themes Workshop, Followers & Notifications Inbox state
+    private val _workshopAppThemes = MutableStateFlow<List<AppThemeWorkshopItem>>(emptyList())
+    val workshopAppThemes: StateFlow<List<AppThemeWorkshopItem>> = _workshopAppThemes.asStateFlow()
+
+    private val _likedAppThemeIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedAppThemeIds: StateFlow<Set<String>> = _likedAppThemeIds.asStateFlow()
+
+    private val _isAppThemeWorkshopLoading = MutableStateFlow(false)
+    val isAppThemeWorkshopLoading: StateFlow<Boolean> = _isAppThemeWorkshopLoading.asStateFlow()
+
+    private val _isPublishingAppTheme = MutableStateFlow(false)
+    val isPublishingAppTheme: StateFlow<Boolean> = _isPublishingAppTheme.asStateFlow()
+
+    private val _myFollowingUids = MutableStateFlow<Set<String>>(emptySet())
+    val myFollowingUids: StateFlow<Set<String>> = _myFollowingUids.asStateFlow()
+
+    private val _notifications = MutableStateFlow<List<CreatorNotification>>(emptyList())
+    val notifications: StateFlow<List<CreatorNotification>> = _notifications.asStateFlow()
+
+    val unreadNotificationsCount: StateFlow<Int> = _notifications
+        .map { list -> list.count { !it.read } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     // Cosmetic Shop, Wardrobe & Restricted Admin Management state
-    private val _cosmeticItems = MutableStateFlow<List<CosmeticItem>>(emptyList())
+    private val _cosmeticItems = MutableStateFlow<List<CosmeticItem>>(BuiltInShopCatalog.defaultItems)
     val cosmeticItems: StateFlow<List<CosmeticItem>> = _cosmeticItems.asStateFlow()
 
     private val _myOwnedCosmeticIds = MutableStateFlow<Set<String>>(emptySet())
@@ -291,6 +338,9 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 lastSyncedUid = info.uid
                 syncLayoutsWithCloud(user = info, forceCloudWins = false, showToast = false)
                 ensureMyPublicProfileLoaded(info)
+                refreshLayoutWorkshop()
+                refreshSocialAndNotifications()
+                refreshAppThemesWorkshop()
             }
         } else {
             cloudSyncJob?.cancel()
@@ -305,7 +355,13 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             _likedThemeIds.value = emptySet()
             _likedPostIds.value = emptySet()
             _likedClipIds.value = emptySet()
-            _cosmeticItems.value = emptyList()
+            _workshopLayouts.value = emptyList()
+            _likedWorkshopLayoutIds.value = emptySet()
+            _workshopAppThemes.value = emptyList()
+            _likedAppThemeIds.value = emptySet()
+            _myFollowingUids.value = emptySet()
+            _notifications.value = emptyList()
+            _cosmeticItems.value = BuiltInShopCatalog.defaultItems
             _myOwnedCosmeticIds.value = emptySet()
             _adminSearchResults.value = emptyList()
             _adminSelectedUser.value = null
@@ -1639,6 +1695,15 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                     _myProfileThemes.update { list ->
                         listOf(published) + list.filterNot { it.id == published.id }
                     }
+                    viewModelScope.launch {
+                        socialAndAppThemeRepo.notifyFollowersOfRelease(
+                            creatorName = author.username,
+                            creatorAvatarBase64 = author.avatarBase64,
+                            type = NotificationType.NEW_BUTTON_THEME,
+                            itemTitle = published.name,
+                            targetId = published.id
+                        )
+                    }
                     _snackbarMessage.value = "Published \"${published.name}\" to the Button Theme Workshop!"
                     onPublished()
                 }
@@ -1671,7 +1736,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             communityRepo.getPublicProfile(user.uid).onSuccess { loaded ->
                 if (loaded != null) _myPublicProfile.value = loaded else requireAuthorProfile()
             }
-            communityRepo.fetchAllCosmeticItems().onSuccess { _cosmeticItems.value = it }
+            communityRepo.fetchAllCosmeticItems().onSuccess { _cosmeticItems.value = BuiltInShopCatalog.mergeWithRemote(it) }
             communityRepo.fetchOwnedItemIds(user.uid).onSuccess { _myOwnedCosmeticIds.value = it }
             communityRepo.fetchWorkshopThemes().onSuccess { _workshopThemes.value = it }
             communityRepo.fetchFavoriteThemeIds().onSuccess { _favoriteThemeIds.value = it }
@@ -1681,6 +1746,9 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             communityRepo.fetchUserPosts(user.uid).onSuccess { _myProfilePosts.value = it }
             _isCommunityLoading.value = false
         }
+        refreshLayoutWorkshop()
+        refreshAppThemesWorkshop()
+        refreshSocialAndNotifications()
     }
 
     fun toggleLikeTheme(theme: ButtonThemePreset) {
@@ -1833,7 +1901,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     fun loadPublicProfileBundle(userId: String) {
         viewModelScope.launch {
             _isCommunityLoading.value = true
-            communityRepo.fetchAllCosmeticItems().onSuccess { _cosmeticItems.value = it }
+            communityRepo.fetchAllCosmeticItems().onSuccess { _cosmeticItems.value = BuiltInShopCatalog.mergeWithRemote(it) }
             _viewedPublicProfile.value = communityRepo.getPublicProfile(userId).getOrNull()
             _viewedProfileThemes.value = communityRepo.fetchUserPublishedThemes(userId).getOrDefault(emptyList())
             _viewedProfileClips.value = communityRepo.fetchUserClips(userId).getOrDefault(emptyList())
@@ -1961,6 +2029,15 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { post ->
                     _communityPosts.update { listOf(post) + it }
                     _myProfilePosts.update { listOf(post) + it }
+                    viewModelScope.launch {
+                        socialAndAppThemeRepo.notifyFollowersOfRelease(
+                            creatorName = author.username,
+                            creatorAvatarBase64 = author.avatarBase64,
+                            type = NotificationType.NEW_POST,
+                            itemTitle = post.title,
+                            targetId = post.id
+                        )
+                    }
                     _snackbarMessage.value = "Posted to $topic!"
                 }
                 .onFailure {
@@ -2049,7 +2126,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshCosmeticsAndInventory() {
         val user = _cloudUser.value ?: return
         viewModelScope.launch {
-            communityRepo.fetchAllCosmeticItems().onSuccess { _cosmeticItems.value = it }
+            communityRepo.fetchAllCosmeticItems().onSuccess { _cosmeticItems.value = BuiltInShopCatalog.mergeWithRemote(it) }
             communityRepo.fetchOwnedItemIds(user.uid).onSuccess { _myOwnedCosmeticIds.value = it }
             communityRepo.getPublicProfile(user.uid).onSuccess { loaded ->
                 if (loaded != null) _myPublicProfile.value = loaded
@@ -2093,6 +2170,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                             when (type) {
                                 CosmeticItemType.FRAME -> p.copy(equippedFrameId = itemId)
                                 CosmeticItemType.NAME_TAG -> p.copy(equippedNameTagId = itemId)
+                                CosmeticItemType.BANNER -> p.copy(equippedBannerId = itemId)
                                 CosmeticItemType.VERIFICATION_ICON -> p.copy(equippedVerificationIconId = itemId)
                             }
                         }
@@ -2130,12 +2208,13 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isAdminBusy.value = true
             val encodedImage = imageUri?.let { uri ->
+                val isBanner = type == CosmeticItemType.BANNER
                 com.example.util.ButtonImageCodec.encodeUriToBase64(
                     context = getApplication(),
                     uri = uri,
-                    cropSquare = true,
-                    maxDimPx = 144,
-                    maxEncodedBytes = 42 * 1024
+                    cropSquare = !isBanner,
+                    maxDimPx = if (isBanner) 360 else 144,
+                    maxEncodedBytes = if (isBanner) 55 * 1024 else 42 * 1024
                 ).getOrNull()
             }
             communityRepo.createCosmeticItem(
@@ -2268,6 +2347,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                             p?.copy(
                                 equippedFrameId = if (p.equippedFrameId == item.id) null else p.equippedFrameId,
                                 equippedNameTagId = if (p.equippedNameTagId == item.id) null else p.equippedNameTagId,
+                                equippedBannerId = if (p.equippedBannerId == item.id) null else p.equippedBannerId,
                                 equippedVerificationIconId = if (p.equippedVerificationIconId == item.id) null else p.equippedVerificationIconId
                             )
                         }
@@ -2310,6 +2390,326 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                     _snackbarMessage.value = err.localizedMessage ?: "Failed to update roles"
                 }
             _isAdminBusy.value = false
+        }
+    }
+
+    // Community Layout Workshop (inside Profiles)
+    fun refreshLayoutWorkshop() {
+        if (_cloudUser.value == null) return
+        viewModelScope.launch {
+            _isLayoutWorkshopLoading.value = true
+            layoutWorkshopRepo.fetchPublishedLayouts(40L)
+                .onSuccess { items ->
+                    _workshopLayouts.value = items
+                    val liked = layoutWorkshopRepo.checkLikedIds(items.map { it.id })
+                    _likedWorkshopLayoutIds.value = liked
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not load Layout Workshop"
+                }
+            _isLayoutWorkshopLoading.value = false
+        }
+    }
+
+    fun publishLayoutToWorkshop(
+        profile: ControllerProfile,
+        description: String,
+        onPublished: () -> Unit = {}
+    ) {
+        val user = _cloudUser.value
+        if (user == null) {
+            _snackbarMessage.value = "Sign in with Google to upload layouts to the Workshop"
+            return
+        }
+        if (_isPublishingLayout.value) return
+        viewModelScope.launch {
+            _isPublishingLayout.value = true
+            val authorName = _myPublicProfile.value?.username?.ifBlank { user.displayName } ?: user.displayName
+            val authorAvatar = _myPublicProfile.value?.avatarBase64
+            layoutWorkshopRepo.publishLayout(
+                profile = profile,
+                description = description,
+                authorName = authorName,
+                authorAvatarBase64 = authorAvatar
+            ).onSuccess { created ->
+                _workshopLayouts.update { listOf(created) + it }
+                viewModelScope.launch {
+                    socialAndAppThemeRepo.notifyFollowersOfRelease(
+                        creatorName = authorName,
+                        creatorAvatarBase64 = authorAvatar,
+                        type = NotificationType.NEW_LAYOUT,
+                        itemTitle = created.name,
+                        targetId = created.id
+                    )
+                }
+                _snackbarMessage.value = "Uploaded \"${created.name}\" to the Layout Workshop!"
+                onPublished()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Failed to upload layout"
+            }
+            _isPublishingLayout.value = false
+        }
+    }
+
+    fun downloadWorkshopLayout(item: WorkshopLayoutItem, activateImmediately: Boolean = true) {
+        viewModelScope.launch {
+            val importedControls = item.profile.controls.map { ctrl ->
+                ctrl.copy(id = "c_${UUID.randomUUID().toString().replace("-", "").take(10)}")
+            }
+            val imported = item.profile.copy(
+                id = "profile_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                controls = importedControls,
+                isActive = activateImmediately,
+                updatedAt = System.currentTimeMillis()
+            )
+            val saved = profileRepo.saveProfile(imported)
+            if (activateImmediately) {
+                profileRepo.setActiveProfile(saved.id)
+            }
+            pushProfileToCloudIfSignedIn(saved)
+            layoutWorkshopRepo.recordDownload(item.id)
+            _workshopLayouts.update { list ->
+                list.map { if (it.id == item.id) it.copy(downloadsCount = it.downloadsCount + 1) else it }
+            }
+            _snackbarMessage.value = if (activateImmediately) {
+                "Downloaded & armed \"${saved.name}\" by ${item.authorName}"
+            } else {
+                "Downloaded \"${saved.name}\" to My Layouts"
+            }
+        }
+    }
+
+    fun toggleLikeWorkshopLayout(item: WorkshopLayoutItem) {
+        if (_cloudUser.value == null) {
+            _snackbarMessage.value = "Sign in with Google to like community layouts"
+            return
+        }
+        val currentlyLiked = item.id in _likedWorkshopLayoutIds.value
+        viewModelScope.launch {
+            layoutWorkshopRepo.toggleLike(item.id, currentlyLiked)
+                .onSuccess { nowLiked ->
+                    _likedWorkshopLayoutIds.update { if (nowLiked) it + item.id else it - item.id }
+                    val delta = if (nowLiked) 1 else -1
+                    _workshopLayouts.update { list ->
+                        list.map {
+                            if (it.id == item.id) it.copy(likesCount = (it.likesCount + delta).coerceAtLeast(0)) else it
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not update like"
+                }
+        }
+    }
+
+    fun deleteWorkshopLayout(layoutId: String) {
+        viewModelScope.launch {
+            layoutWorkshopRepo.deleteLayout(layoutId)
+                .onSuccess {
+                    _workshopLayouts.update { list -> list.filterNot { it.id == layoutId } }
+                    _snackbarMessage.value = "Removed layout from Workshop"
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Failed to remove layout"
+                }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Followers, Following & Notifications Inbox
+    // -------------------------------------------------------------------------
+
+    fun refreshSocialAndNotifications() {
+        if (_cloudUser.value == null) return
+        viewModelScope.launch {
+            socialAndAppThemeRepo.fetchMyFollowingIds().onSuccess { _myFollowingUids.value = it }
+            socialAndAppThemeRepo.fetchMyNotifications().onSuccess { _notifications.value = it }
+        }
+    }
+
+    fun toggleFollowCreator(creatorUid: String, creatorName: String) {
+        val user = _cloudUser.value
+        if (user == null) {
+            _snackbarMessage.value = "Sign in with Google to follow creators"
+            return
+        }
+        if (creatorUid.isBlank() || creatorUid == user.uid) return
+        val currentlyFollowing = creatorUid in _myFollowingUids.value
+        viewModelScope.launch {
+            if (currentlyFollowing) {
+                socialAndAppThemeRepo.unfollowCreator(creatorUid)
+                    .onSuccess {
+                        _myFollowingUids.update { it - creatorUid }
+                        _viewedPublicProfile.update { p ->
+                            if (p?.uid == creatorUid) p.copy(followersCount = (p.followersCount - 1).coerceAtLeast(0)) else p
+                        }
+                        _myPublicProfile.update { p ->
+                            p?.copy(followingCount = (p.followingCount - 1).coerceAtLeast(0))
+                        }
+                        _snackbarMessage.value = "Unfollowed $creatorName"
+                    }
+                    .onFailure { err ->
+                        _snackbarMessage.value = err.localizedMessage ?: "Could not unfollow creator"
+                    }
+            } else {
+                val author = requireAuthorProfile()
+                socialAndAppThemeRepo.followCreator(
+                    creatorUid = creatorUid,
+                    creatorName = creatorName,
+                    myDisplayName = author?.username ?: user.displayName,
+                    myAvatarBase64 = author?.avatarBase64
+                ).onSuccess {
+                    _myFollowingUids.update { it + creatorUid }
+                    _viewedPublicProfile.update { p ->
+                        if (p?.uid == creatorUid) p.copy(followersCount = p.followersCount + 1) else p
+                    }
+                    _myPublicProfile.update { p ->
+                        p?.copy(followingCount = p.followingCount + 1)
+                    }
+                    _snackbarMessage.value = "Following $creatorName — you'll be notified of new uploads!"
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not follow creator"
+                }
+            }
+        }
+    }
+
+    fun markNotificationRead(notificationId: String) {
+        _notifications.update { list ->
+            list.map { if (it.id == notificationId) it.copy(read = true) else it }
+        }
+        viewModelScope.launch {
+            socialAndAppThemeRepo.markNotificationRead(notificationId)
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        val unreadIds = _notifications.value.filterNot { it.read }.map { it.id }
+        if (unreadIds.isEmpty()) return
+        _notifications.update { list -> list.map { it.copy(read = true) } }
+        viewModelScope.launch {
+            socialAndAppThemeRepo.markAllNotificationsRead(unreadIds)
+            _snackbarMessage.value = "All notifications marked as read"
+        }
+    }
+
+    fun deleteNotification(notificationId: String) {
+        _notifications.update { list -> list.filterNot { it.id == notificationId } }
+        viewModelScope.launch {
+            socialAndAppThemeRepo.deleteNotification(notificationId)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Custom App Theme Maker & App Themes Workshop
+    // -------------------------------------------------------------------------
+
+    fun applyCustomAppTheme(config: CustomAppThemeConfig?) {
+        viewModelScope.launch {
+            prefsRepo.setActiveCustomAppTheme(config)
+            _snackbarMessage.value = if (config != null) {
+                "Applied custom app theme \"${config.name}\""
+            } else {
+                "Reset to standard platform theme"
+            }
+        }
+    }
+
+    fun deleteSavedCustomAppTheme(themeId: String) {
+        viewModelScope.launch {
+            prefsRepo.deleteSavedCustomAppTheme(themeId)
+            _snackbarMessage.value = "Deleted saved custom app theme"
+        }
+    }
+
+    fun refreshAppThemesWorkshop() {
+        if (_cloudUser.value == null) return
+        viewModelScope.launch {
+            _isAppThemeWorkshopLoading.value = true
+            socialAndAppThemeRepo.fetchPublishedAppThemes()
+                .onSuccess { items ->
+                    _workshopAppThemes.value = items
+                    socialAndAppThemeRepo.fetchLikedAppThemeIds(items.map { it.id })
+                        .onSuccess { _likedAppThemeIds.value = it }
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not load App Themes Workshop"
+                }
+            _isAppThemeWorkshopLoading.value = false
+        }
+    }
+
+    fun publishCustomAppTheme(config: CustomAppThemeConfig, onPublished: () -> Unit = {}) {
+        val user = _cloudUser.value
+        if (user == null) {
+            _snackbarMessage.value = "Sign in with Google to upload App Themes to the Workshop"
+            return
+        }
+        if (_isPublishingAppTheme.value) return
+        viewModelScope.launch {
+            _isPublishingAppTheme.value = true
+            val author = requireAuthorProfile()
+            val authorName = author?.username?.ifBlank { user.displayName } ?: user.displayName
+            val authorAvatar = author?.avatarBase64
+            socialAndAppThemeRepo.publishAppTheme(
+                config = config,
+                authorName = authorName,
+                authorAvatarBase64 = authorAvatar
+            ).onSuccess { item ->
+                prefsRepo.setActiveCustomAppTheme(item.config)
+                _workshopAppThemes.update { listOf(item) + it.filterNot { existing -> existing.id == item.id } }
+                _snackbarMessage.value = "Uploaded \"${item.name}\" to the App Themes Workshop!"
+                onPublished()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Failed to upload App Theme"
+            }
+            _isPublishingAppTheme.value = false
+        }
+    }
+
+    fun downloadAndApplyWorkshopAppTheme(item: AppThemeWorkshopItem) {
+        viewModelScope.launch {
+            prefsRepo.setActiveCustomAppTheme(item.config)
+            socialAndAppThemeRepo.recordAppThemeDownload(item.id)
+            _workshopAppThemes.update { list ->
+                list.map { if (it.id == item.id) it.copy(downloadsCount = it.downloadsCount + 1) else it }
+            }
+            _snackbarMessage.value = "Applied App Theme \"${item.name}\" by ${item.authorName}!"
+        }
+    }
+
+    fun toggleLikeWorkshopAppTheme(item: AppThemeWorkshopItem) {
+        if (_cloudUser.value == null) {
+            _snackbarMessage.value = "Sign in with Google to like App Themes"
+            return
+        }
+        viewModelScope.launch {
+            socialAndAppThemeRepo.toggleLikeAppTheme(item.id)
+                .onSuccess { nowLiked ->
+                    _likedAppThemeIds.update { if (nowLiked) it + item.id else it - item.id }
+                    val delta = if (nowLiked) 1 else -1
+                    _workshopAppThemes.update { list ->
+                        list.map {
+                            if (it.id == item.id) it.copy(likesCount = (it.likesCount + delta).coerceAtLeast(0)) else it
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not update like"
+                }
+        }
+    }
+
+    fun deleteWorkshopAppTheme(themeId: String) {
+        viewModelScope.launch {
+            socialAndAppThemeRepo.deleteAppTheme(themeId)
+                .onSuccess {
+                    _workshopAppThemes.update { list -> list.filterNot { it.id == themeId } }
+                    _snackbarMessage.value = "Removed App Theme from Workshop"
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Failed to remove App Theme"
+                }
         }
     }
 }

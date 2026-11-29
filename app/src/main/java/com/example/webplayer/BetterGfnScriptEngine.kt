@@ -1985,6 +1985,101 @@ object BetterGfnScriptEngine {
                 getPulseCount: function() { return antiAfkPulseCount; }
               };
               syncAntiAfkTimer();
+
+              // 6. GeForce NOW Live Queue Detector & Background Keep-Alive
+              window.__xenosQueueKeeperActive = false;
+              try {
+                var origHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden') ||
+                  Object.getOwnPropertyDescriptor(document, 'hidden');
+                var origVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState') ||
+                  Object.getOwnPropertyDescriptor(document, 'visibilityState');
+                Object.defineProperty(document, 'hidden', {
+                  configurable: true,
+                  get: function() {
+                    if (window.__xenosQueueKeeperActive) return false;
+                    return origHiddenDesc && origHiddenDesc.get ? origHiddenDesc.get.call(document) : false;
+                  }
+                });
+                Object.defineProperty(document, 'visibilityState', {
+                  configurable: true,
+                  get: function() {
+                    if (window.__xenosQueueKeeperActive) return 'visible';
+                    return origVisDesc && origVisDesc.get ? origVisDesc.get.call(document) : 'visible';
+                  }
+                });
+                document.addEventListener('visibilitychange', function(e) {
+                  if (window.__xenosQueueKeeperActive && e && e.stopImmediatePropagation) {
+                    e.stopImmediatePropagation();
+                  }
+                }, true);
+              } catch (e) {}
+
+              var lastQueueIn = false;
+              var lastQueueCount = -2;
+              var lastQueueReportTs = 0;
+
+              function scanGfnQueueState() {
+                try {
+                  if (!window.XenosWebBridge || !window.XenosWebBridge.onQueueStateChanged) return;
+                  if (detectInGameStream()) {
+                    if (lastQueueIn) {
+                      lastQueueIn = false;
+                      lastQueueCount = -1;
+                      window.XenosWebBridge.onQueueStateChanged(false, 0, '');
+                    }
+                    return;
+                  }
+                  var bodyText = (document.body && document.body.innerText) ? document.body.innerText.slice(0, 4500) : '';
+                  if (!bodyText) return;
+                  var lower = bodyText.toLowerCase();
+                  var inQueue = false;
+                  var gamersAhead = -1;
+                  var statusText = '';
+
+                  var m1 = lower.match(/(\d+)\s+gamers?\s+ahead\s+of\s+you/);
+                  var m2 = !m1 ? lower.match(/gamers?\s+ahead\s+of\s+you[:\s]+(\d+)/) : null;
+                  var m3 = (!m1 && !m2) ? lower.match(/position\s+in\s+queue[:\s#]+(\d+)/) : null;
+                  var m4 = (!m1 && !m2 && !m3) ? lower.match(/(\d+)\s+ahead\s+of\s+you/) : null;
+                  var match = m1 || m2 || m3 || m4;
+                  if (match) {
+                    inQueue = true;
+                    gamersAhead = parseInt(match[1], 10);
+                    if (isNaN(gamersAhead)) gamersAhead = -1;
+                    statusText = gamersAhead >= 0 ? (gamersAhead + ' gamers ahead of you') : 'Waiting in queue';
+                  } else if (
+                    lower.indexOf('looking for the next available rig') !== -1 ||
+                    lower.indexOf('waiting for the next available rig') !== -1 ||
+                    lower.indexOf('you\'re next') !== -1 ||
+                    lower.indexOf('almost there') !== -1 && lower.indexOf('rig') !== -1 ||
+                    (lower.indexOf('estimated wait') !== -1 && lower.indexOf('queue') !== -1)
+                  ) {
+                    inQueue = true;
+                    gamersAhead = lower.indexOf('you\'re next') !== -1 ? 0 : -1;
+                    statusText = lower.indexOf('you\'re next') !== -1 ? 'You are next in queue' : 'Looking for next available rig';
+                  }
+
+                  var now = Date.now();
+                  if (inQueue !== lastQueueIn || gamersAhead !== lastQueueCount || (inQueue && now - lastQueueReportTs > 8000)) {
+                    lastQueueIn = inQueue;
+                    lastQueueCount = gamersAhead;
+                    lastQueueReportTs = now;
+                    window.XenosWebBridge.onQueueStateChanged(inQueue, gamersAhead, statusText);
+                  }
+
+                  if (inQueue && window.__xenosQueueKeeperActive) {
+                    var t = document.body || document.documentElement;
+                    if (t) {
+                      t.dispatchEvent(new MouseEvent('mousemove', {
+                        clientX: Math.round(window.innerWidth / 2),
+                        clientY: Math.round(window.innerHeight / 2),
+                        bubbles: true
+                      }));
+                    }
+                  }
+                } catch (e) {}
+              }
+
+              setInterval(scanGfnQueueState, 2200);
             })();
         """.trimIndent()
     }

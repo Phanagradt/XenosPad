@@ -1,35 +1,46 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InstallMobile
@@ -39,9 +50,12 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -65,15 +79,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.example.capture.CaptureBridge
 import com.example.cloud.CloudUserInfo
 import com.example.data.OverlaySettings
@@ -85,13 +105,13 @@ import com.example.model.AppLanguage
 import com.example.model.AppPlatformTheme
 import com.example.model.ControllerNotation
 import com.example.model.FloatingBubbleConfig
+import com.example.model.GyroAimConfig
 import com.example.model.LocalNexusStrings
+import com.example.model.PerfHudConfig
+import com.example.model.PhysicalControllerConfig
 import com.example.model.RecordingConfigHelper
 import com.example.model.RecordingFps
 import com.example.model.RecordingResolution
-import com.example.model.GyroAimConfig
-import com.example.model.PerfHudConfig
-import com.example.model.PhysicalControllerConfig
 import com.example.model.TargetPlatformMode
 import com.example.model.WebStreamQualityConfig
 import com.example.ui.CloudSaveUiState
@@ -103,9 +123,12 @@ import com.example.ui.components.FontCustomizationCard
 import com.example.ui.components.GyroAimSetupCard
 import com.example.ui.components.PerfHudSetupCard
 import com.example.ui.components.PhysicalControllerSetupCard
+import com.example.ui.components.PlatformFeatureCard
+import com.example.ui.components.PlatformFeatureHeader
 import com.example.ui.components.PlatformThemeSelectorCard
 import com.example.ui.components.SmoothSlider
 import com.example.ui.components.WebPlayerSetupCard
+import com.example.ui.components.rememberPlatformFeaturePalette
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MacroCoral
 import com.example.ui.theme.TacticalCyan
@@ -114,6 +137,56 @@ import com.example.update.ApkUpgradeCompatibility
 import com.example.update.GitHubUpdateManager
 import com.example.update.UpdateUiState
 import kotlin.math.roundToInt
+
+private enum class SettingsCategory(
+    val shortLabel: String,
+    val fullTitle: String,
+    val subtitle: String,
+    val icon: ImageVector
+) {
+    UPDATE(
+        shortLabel = "Update",
+        fullTitle = "App Updates",
+        subtitle = "Check for updates, view changelog & install releases",
+        icon = Icons.Default.SystemUpdate
+    ),
+    SYSTEM(
+        shortLabel = "System",
+        fullTitle = "System & Cloud Play",
+        subtitle = "Built-in Region VPN, Browser User-Agent, Queue Auto-Wait & Language",
+        icon = Icons.Default.Public
+    ),
+    RECORD(
+        shortLabel = "Record",
+        fullTitle = "Screen Recording & Audio",
+        subtitle = "Capture resolution, FPS, Instant Replay & internal game audio",
+        icon = Icons.Default.Videocam
+    ),
+    THEME(
+        shortLabel = "Theme",
+        fullTitle = "App Theme & Look",
+        subtitle = "Steam Big Picture, Epic, Xbox, PS5, Switch & custom colors",
+        icon = Icons.Default.Palette
+    ),
+    CONTROLS(
+        shortLabel = "Controls",
+        fullTitle = "Controller & Touch",
+        subtitle = "Physical gamepads, Gyro aim, Haptics, Notation & Overlay grid",
+        icon = Icons.Default.Gamepad
+    ),
+    HUD_PERMS(
+        shortLabel = "HUD & Perms",
+        fullTitle = "HUD & Permissions",
+        subtitle = "Performance overlay, Floating keyboard & Android permissions",
+        icon = Icons.Default.Tune
+    ),
+    CLOUD(
+        shortLabel = "Cloud",
+        fullTitle = "Cloud Sync & Account",
+        subtitle = "Google Sign-In, layout backup & cross-device sync",
+        icon = Icons.Default.CloudDone
+    )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -172,142 +245,172 @@ fun SetupScreen(
 ) {
     val strings = LocalNexusStrings.current
     val context = LocalContext.current
-    val primary = MaterialTheme.colorScheme.primary
-    val secondary = MaterialTheme.colorScheme.secondary
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
+    val palette = rememberPlatformFeaturePalette()
+    val primary = palette.accent
+    val secondary = palette.secondaryAccent
+
+    val hasNewUpdate = updateState is UpdateUiState.UpdateAvailable ||
+        updateState is UpdateUiState.ReadyToInstall
+
+    var selectedCategoryName by rememberSaveable {
+        mutableStateOf(SettingsCategory.UPDATE.name)
+    }
+    val selectedCategory = remember(selectedCategoryName) {
+        SettingsCategory.entries.firstOrNull { it.name == selectedCategoryName }
+            ?: SettingsCategory.UPDATE
+    }
+
+    var hasAudioCapturePerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAudioCapturePerm = granted
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.pageBrush)
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 880.dp),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
+        val wideSidebar = maxWidth >= 560.dp
+        val sidebarWidth = if (wideSidebar) 186.dp else 86.dp
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Left Category Navigation Sidebar
+            Column(
+                modifier = Modifier
+                    .width(sidebarWidth)
+                    .fillMaxHeight()
+                    .background(palette.sidebarBackground)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 12.dp, horizontal = if (wideSidebar) 10.dp else 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
-                    text = strings.setupTitle,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
+                    text = if (palette.theme == AppPlatformTheme.STEAM_DECK) {
+                        strings.setupTitle.uppercase()
+                    } else {
+                        strings.setupTitle
+                    },
+                    fontSize = if (wideSidebar) 13.sp else 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(
+                        horizontal = if (wideSidebar) 8.dp else 4.dp,
+                        vertical = 4.dp
+                    )
                 )
-                Text(
-                    text = strings.setupSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
 
-            // Moved Check for Updates to the very top of Settings as requested
-            item {
-                GitHubUpdateCard(
-                    savedRepoSlug = settings.githubRepoSlug,
-                    autoCheckUpdates = settings.autoCheckUpdates,
-                    canInstallPackages = readiness.canInstallPackages,
-                    updateState = updateState,
-                    onSaveRepoSlug = onGithubRepoSlugChange,
-                    onAutoCheckChange = onAutoCheckUpdatesChange,
-                    onCheckNow = onCheckForUpdates,
-                    onDownloadUpdate = onDownloadUpdate,
-                    onCancelDownload = onCancelUpdateDownload,
-                    onInstallUpdate = onInstallUpdate,
-                    onOpenWhatsNew = onOpenWhatsNew,
-                    onOpenReleaseUrl = { url -> GitHubUpdateManager.openReleaseInBrowser(context, url) }
-                )
-            }
+                SettingsCategory.entries.forEach { category ->
+                    val isSelected = category == selectedCategory
+                    val showRedDot = category == SettingsCategory.UPDATE && hasNewUpdate
+                    val activeBg = when {
+                        palette.theme == AppPlatformTheme.STEAM_DECK && isSelected -> Color.White
+                        isSelected -> palette.accent.copy(alpha = 0.2f)
+                        else -> Color.Transparent
+                    }
+                    val activeContent = when {
+                        palette.theme == AppPlatformTheme.STEAM_DECK && isSelected -> Color(0xFF0E141B)
+                        isSelected -> if (palette.theme == AppPlatformTheme.XBOX) palette.secondaryAccent else palette.accent
+                        else -> palette.textSecondary
+                    }
 
-            item {
-                PlatformThemeSelectorCard(
-                    selectedTheme = settings.platformTheme,
-                    onSelectTheme = onPlatformThemeChange,
-                    nintendoSwitchDarkMode = settings.nintendoSwitchDarkMode,
-                    onNintendoSwitchDarkModeChange = onNintendoSwitchDarkModeChange
-                )
-            }
-
-            item {
-                WebPlayerSetupCard(
-                    config = settings.webPlayerConfig,
-                    onUpdate = onWebPlayerConfigChange,
-                    onLaunchWebPlayer = onLaunchWebPlayer
-                )
-            }
-
-            item {
-                PhysicalControllerSetupCard(
-                    config = settings.physicalController,
-                    connectedControllers = connectedControllers,
-                    onUpdate = onPhysicalControllerChange
-                )
-            }
-
-            item {
-                CloudSaveAccountCard(
-                    user = cloudUser,
-                    syncState = cloudSyncState,
-                    localProfileCount = localProfileCount,
-                    onSignInClick = onCloudSignIn,
-                    onBackupNowClick = onCloudBackupNow,
-                    onRestoreClick = onCloudRestore,
-                    onSignOutClick = onCloudSignOut
-                )
-            }
-
-            item {
-                GyroAimSetupCard(
-                    config = settings.gyroAim,
-                    hasHardwareGyro = hasHardwareGyro,
-                    onUpdate = onGyroAimChange
-                )
-            }
-
-            item {
-                PerfHudSetupCard(
-                    config = settings.perfHud,
-                    onUpdate = onPerfHudChange
-                )
-            }
-
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(palette.pillShape)
+                            .background(activeBg)
+                            .border(
+                                width = if (isSelected && palette.theme != AppPlatformTheme.STEAM_DECK) 1.dp else 0.dp,
+                                color = if (isSelected && palette.theme != AppPlatformTheme.STEAM_DECK) {
+                                    activeContent.copy(alpha = 0.45f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                shape = palette.pillShape
+                            )
+                            .clickable { selectedCategoryName = category.name }
+                            .testTag("settings_cat_${category.name.lowercase()}")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Language, contentDescription = null, tint = TacticalCyan)
-                            Column {
-                                Text(
-                                    text = strings.languageCardTitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TacticalCyan
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(3.5.dp)
+                                    .height(if (wideSidebar) 28.dp else 36.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(
+                                        if (palette.theme == AppPlatformTheme.STEAM_DECK) {
+                                            palette.accent
+                                        } else {
+                                            activeContent
+                                        }
+                                    )
+                            )
+                        }
+
+                        if (wideSidebar) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SettingsCategoryIconWithDot(
+                                    icon = category.icon,
+                                    tint = activeContent,
+                                    showRedDot = showRedDot
                                 )
                                 Text(
-                                    text = strings.languageSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = if (palette.theme == AppPlatformTheme.STEAM_DECK) {
+                                        category.shortLabel.uppercase()
+                                    } else {
+                                        category.shortLabel
+                                    },
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    color = if (isSelected) {
+                                        if (palette.theme == AppPlatformTheme.STEAM_DECK) Color(0xFF0E141B) else palette.textPrimary
+                                    } else {
+                                        palette.textSecondary
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            AppLanguage.entries.forEach { lang ->
-                                FilterChip(
-                                    selected = settings.appLanguage == lang,
-                                    onClick = { onAppLanguageChange(lang) },
-                                    label = { Text(lang.nativeLabel) },
-                                    modifier = Modifier.testTag("setup_language_${lang.name.lowercase()}")
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                SettingsCategoryIconWithDot(
+                                    icon = category.icon,
+                                    tint = activeContent,
+                                    showRedDot = showRedDot
+                                )
+                                Text(
+                                    text = category.shortLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    color = if (isSelected) {
+                                        if (palette.theme == AppPlatformTheme.STEAM_DECK) Color(0xFF0E141B) else palette.textPrimary
+                                    } else {
+                                        palette.textSecondary
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -315,457 +418,641 @@ fun SetupScreen(
                 }
             }
 
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Default.Gamepad, contentDescription = null, tint = primary)
-                            Column {
-                                Text(
-                                    text = strings.targetModeCardTitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = primary
-                                )
-                                Text(
-                                    text = strings.targetModeSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            // Vertical divider between sidebar and detail pane
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(palette.cardBorder)
+            )
+
+            // Right Detail Pane (shows only the active category)
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item(key = "cat_header_${selectedCategory.name}") {
+                    PlatformFeatureHeader(
+                        title = selectedCategory.fullTitle,
+                        subtitle = selectedCategory.subtitle,
+                        icon = selectedCategory.icon,
+                        trailing = if (selectedCategory == SettingsCategory.UPDATE && hasNewUpdate) {
+                            {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFFFF3B30).copy(alpha = 0.18f),
+                                    modifier = Modifier.border(1.dp, Color(0xFFFF3B30), CircleShape)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFFF3B30))
+                                        )
+                                        Text(
+                                            text = "NEW",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFFFF3B30)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    )
+                }
+
+                when (selectedCategory) {
+                    SettingsCategory.UPDATE -> {
+                        item {
+                            GitHubUpdateCard(
+                                savedRepoSlug = settings.githubRepoSlug,
+                                autoCheckUpdates = settings.autoCheckUpdates,
+                                canInstallPackages = readiness.canInstallPackages,
+                                updateState = updateState,
+                                onSaveRepoSlug = onGithubRepoSlugChange,
+                                onAutoCheckChange = onAutoCheckUpdatesChange,
+                                onCheckNow = onCheckForUpdates,
+                                onDownloadUpdate = onDownloadUpdate,
+                                onCancelDownload = onCancelUpdateDownload,
+                                onInstallUpdate = onInstallUpdate,
+                                onOpenWhatsNew = onOpenWhatsNew,
+                                onOpenReleaseUrl = { url -> GitHubUpdateManager.openReleaseInBrowser(context, url) }
+                            )
+                        }
+                    }
+
+                    SettingsCategory.SYSTEM -> {
+                        item {
+                            WebPlayerSetupCard(
+                                config = settings.webPlayerConfig,
+                                onUpdate = onWebPlayerConfigChange,
+                                onLaunchWebPlayer = onLaunchWebPlayer
+                            )
+                        }
+
+                        item {
+                            PlatformFeatureCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.Language, contentDescription = null, tint = TacticalCyan)
+                                    Column {
+                                        Text(
+                                            text = strings.languageCardTitle,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TacticalCyan
+                                        )
+                                        Text(
+                                            text = strings.languageSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.textSecondary
+                                        )
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AppLanguage.entries.forEach { lang ->
+                                        FilterChip(
+                                            selected = settings.appLanguage == lang,
+                                            onClick = { onAppLanguageChange(lang) },
+                                            label = { Text(lang.nativeLabel) },
+                                            modifier = Modifier.testTag("setup_language_${lang.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item {
+                            PlatformFeatureCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.Gamepad, contentDescription = null, tint = primary)
+                                    Column {
+                                        Text(
+                                            text = strings.targetModeCardTitle,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = primary
+                                        )
+                                        Text(
+                                            text = strings.targetModeSubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.textSecondary
+                                        )
+                                    }
+                                }
+                                TargetPlatformMode.entries.forEach { mode ->
+                                    val title = when (mode) {
+                                        TargetPlatformMode.GEFORCE_NOW -> strings.targetModeGfnTitle
+                                        TargetPlatformMode.ANDROID_NATIVE -> strings.targetModeAndroidTitle
+                                    }
+                                    val subtitle = when (mode) {
+                                        TargetPlatformMode.GEFORCE_NOW -> strings.targetModeGfnSubtitle
+                                        TargetPlatformMode.ANDROID_NATIVE -> strings.targetModeAndroidSubtitle
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onTargetModeChange(mode) }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("setup_target_mode_${mode.name.lowercase()}"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = settings.targetMode == mode,
+                                            onClick = { onTargetModeChange(mode) }
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = palette.textPrimary
+                                            )
+                                            Text(
+                                                text = subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = palette.textSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                                PreferenceSwitchRow(
+                                    icon = Icons.Default.RocketLaunch,
+                                    title = strings.setupAutoLaunchTitle,
+                                    subtitle = strings.setupAutoLaunchSub,
+                                    checked = settings.autoLaunchGeForceNow,
+                                    onCheckedChange = onAutoLaunchChange,
+                                    testTag = "setup_autolaunch_switch"
                                 )
                             }
                         }
-                        TargetPlatformMode.entries.forEach { mode ->
-                            val title = when (mode) {
-                                TargetPlatformMode.GEFORCE_NOW -> strings.targetModeGfnTitle
-                                TargetPlatformMode.ANDROID_NATIVE -> strings.targetModeAndroidTitle
+                    }
+
+                    SettingsCategory.RECORD -> {
+                        item {
+                            RecordingQualityCard(
+                                resolution = settings.recordingResolution,
+                                fps = settings.recordingFps,
+                                onResolutionChange = onRecordingResolutionChange,
+                                onFpsChange = onRecordingFpsChange
+                            )
+                        }
+                        item {
+                            PlatformFeatureCard(highlighted = hasAudioCapturePerm) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.GraphicEq,
+                                        contentDescription = null,
+                                        tint = if (hasAudioCapturePerm) primary else TurboAmber
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Internal Game & GeForce NOW Audio Capture",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.textPrimary
+                                        )
+                                        Text(
+                                            text = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                                                "Android 10+ is required for internal game audio capture."
+                                            } else if (hasAudioCapturePerm) {
+                                                "Ready — manual screen recordings and Instant Replay capture internal game & GeForce NOW sound directly."
+                                            } else {
+                                                "Grant audio capture permission so recordings and Instant Replay include game & GeForce NOW sound."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.textSecondary
+                                        )
+                                    }
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasAudioCapturePerm) {
+                                    Button(
+                                        onClick = { audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = palette.accent,
+                                            contentColor = palette.onAccent
+                                        ),
+                                        shape = palette.pillShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("setup_grant_game_audio_button")
+                                    ) {
+                                        Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Enable Game Audio Capture", fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
-                            val subtitle = when (mode) {
-                                TargetPlatformMode.GEFORCE_NOW -> strings.targetModeGfnSubtitle
-                                TargetPlatformMode.ANDROID_NATIVE -> strings.targetModeAndroidSubtitle
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onTargetModeChange(mode) }
-                                    .padding(vertical = 4.dp)
-                                    .testTag("setup_target_mode_${mode.name.lowercase()}"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = settings.targetMode == mode,
-                                    onClick = { onTargetModeChange(mode) }
+                        }
+                    }
+
+                    SettingsCategory.THEME -> {
+                        item {
+                            PlatformThemeSelectorCard(
+                                selectedTheme = settings.platformTheme,
+                                onSelectTheme = onPlatformThemeChange,
+                                nintendoSwitchDarkMode = settings.nintendoSwitchDarkMode,
+                                onNintendoSwitchDarkModeChange = onNintendoSwitchDarkModeChange
+                            )
+                        }
+                        item {
+                            PlatformFeatureCard {
+                                PreferenceSwitchRow(
+                                    icon = Icons.Default.DarkMode,
+                                    title = strings.setupDarkModeTitle,
+                                    subtitle = strings.setupDarkModeSub,
+                                    checked = settings.darkTheme,
+                                    onCheckedChange = onDarkThemeChange,
+                                    testTag = "setup_theme_switch"
                                 )
-                                Spacer(Modifier.width(8.dp))
+                            }
+                        }
+                        item {
+                            AppColorSchemeCard(
+                                config = settings.colorScheme,
+                                onConfigChange = onColorSchemeChange
+                            )
+                        }
+                        item {
+                            FontCustomizationCard(
+                                config = settings.fontConfig,
+                                onConfigChange = onFontConfigChange,
+                                onPickCustomFont = onPickCustomFont
+                            )
+                        }
+                        item {
+                            FloatingBubbleCustomizationCard(
+                                config = settings.floatingBubble,
+                                onConfigChange = onFloatingBubbleChange,
+                                onPickCustomBubbleIcon = onPickCustomBubbleIcon
+                            )
+                        }
+                    }
+
+                    SettingsCategory.CONTROLS -> {
+                        item {
+                            PhysicalControllerSetupCard(
+                                config = settings.physicalController,
+                                connectedControllers = connectedControllers,
+                                onUpdate = onPhysicalControllerChange
+                            )
+                        }
+                        item {
+                            GyroAimSetupCard(
+                                config = settings.gyroAim,
+                                hasHardwareGyro = hasHardwareGyro,
+                                onUpdate = onGyroAimChange
+                            )
+                        }
+                        item {
+                            PlatformFeatureCard {
+                                Text(
+                                    text = strings.setupVibrationCardTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = primary
+                                )
+                                VibrationMode.entries.forEach { mode ->
+                                    val vibTitle = when (mode) {
+                                        VibrationMode.NONE -> strings.vibNoneTitle
+                                        VibrationMode.LIGHT -> strings.vibLightTitle
+                                        VibrationMode.STRONG -> strings.vibStrongTitle
+                                    }
+                                    val vibSub = when (mode) {
+                                        VibrationMode.NONE -> strings.vibNoneSub
+                                        VibrationMode.LIGHT -> strings.vibLightSub
+                                        VibrationMode.STRONG -> strings.vibStrongSub
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onVibrationModeChange(mode) }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("setup_vibration_${mode.name.lowercase()}"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = settings.vibrationMode == mode,
+                                            onClick = { onVibrationModeChange(mode) }
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Column {
+                                            Text(text = vibTitle, style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                                            Text(text = vibSub, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            PlatformFeatureCard {
+                                Text(
+                                    text = strings.setupNotationTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = secondary
+                                )
+                                ControllerNotation.entries.forEach { notation ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onNotationChange(notation) }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = settings.controllerNotation == notation,
+                                            onClick = { onNotationChange(notation) }
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = notation.displayName,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = palette.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            PlatformFeatureCard {
+                                Text(
+                                    text = strings.setupHudPrefsTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = primary
+                                )
                                 Column {
-                                    Text(
-                                        text = title,
-                                        style = MaterialTheme.typography.titleSmall
+                                    var opacityDraft by remember { mutableFloatStateOf(settings.globalOpacity) }
+                                    var opacityDragging by remember { mutableStateOf(false) }
+                                    LaunchedEffect(settings.globalOpacity, opacityDragging) {
+                                        if (!opacityDragging) opacityDraft = settings.globalOpacity
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(strings.setupGlobalOpacity, style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                                        Text(
+                                            text = "${(opacityDraft * 100).roundToInt()}%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = primary
+                                        )
+                                    }
+                                    SmoothSlider(
+                                        value = settings.globalOpacity,
+                                        onValueChange = { v ->
+                                            opacityDragging = true
+                                            opacityDraft = v
+                                        },
+                                        onValueChangeFinished = { v ->
+                                            opacityDragging = false
+                                            opacityDraft = v
+                                            onOpacityChange(v)
+                                        },
+                                        valueRange = 0.25f..1.0f,
+                                        accentColor = primary,
+                                        modifier = Modifier.testTag("setup_opacity_slider")
+                                    )
+                                }
+                                PreferenceSwitchRow(
+                                    icon = Icons.Default.GridOn,
+                                    title = strings.snapToGridTitle,
+                                    subtitle = strings.snapToGridSubtitle,
+                                    checked = settings.gridSnapEnabled,
+                                    onCheckedChange = onGridSnapChange,
+                                    testTag = "setup_gridsnap_switch"
+                                )
+                                Column {
+                                    val persistedDivsX = settings.gridDivisions.coerceIn(4, 32)
+                                    var gridDraft by remember { mutableFloatStateOf(persistedDivsX.toFloat()) }
+                                    var gridDragging by remember { mutableStateOf(false) }
+                                    LaunchedEffect(persistedDivsX, gridDragging) {
+                                        if (!gridDragging) gridDraft = persistedDivsX.toFloat()
+                                    }
+                                    val displayDivsX = gridDraft.roundToInt().coerceIn(4, 32)
+                                    val displayDivsY = (displayDivsX * 0.66f).roundToInt().coerceIn(4, 24)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(strings.gridSizeTitle, style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                                        Text(
+                                            text = "${displayDivsX} × ${displayDivsY}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = primary
+                                        )
+                                    }
+                                    SmoothSlider(
+                                        value = persistedDivsX.toFloat(),
+                                        onValueChange = { v ->
+                                            gridDragging = true
+                                            gridDraft = v
+                                        },
+                                        onValueChangeFinished = { v ->
+                                            gridDragging = false
+                                            val snapped = v.roundToInt().coerceIn(4, 32)
+                                            gridDraft = snapped.toFloat()
+                                            onGridDivisionsChange(snapped)
+                                        },
+                                        valueRange = 4f..32f,
+                                        accentColor = secondary,
+                                        modifier = Modifier.testTag("setup_grid_size_slider")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsCategory.HUD_PERMS -> {
+                        item {
+                            PerfHudSetupCard(
+                                config = settings.perfHud,
+                                onUpdate = onPerfHudChange
+                            )
+                        }
+                        item {
+                            PlatformFeatureCard {
+                                Text(
+                                    text = strings.setupPermsCardTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = primary
+                                )
+                                PermissionStepRow(
+                                    icon = Icons.Default.Layers,
+                                    title = strings.setupPerm1Title,
+                                    description = strings.setupPerm1Desc,
+                                    granted = readiness.canDrawOverlays,
+                                    actionLabel = if (readiness.canDrawOverlays) strings.commonGranted else strings.commonOpenSettings,
+                                    testTag = "setup_overlay_perm_button",
+                                    onClick = onRequestOverlayPermission
+                                )
+                                PermissionStepRow(
+                                    icon = Icons.Default.Keyboard,
+                                    title = strings.setupPerm2Title,
+                                    description = strings.setupPerm2Desc,
+                                    granted = readiness.isImeEnabled,
+                                    actionLabel = if (readiness.isImeEnabled) strings.commonEnabled else strings.setupEnableIme,
+                                    testTag = "setup_enable_ime_button",
+                                    onClick = onOpenImeSettings
+                                )
+                                PermissionStepRow(
+                                    icon = Icons.Default.Mouse,
+                                    title = strings.setupPerm3Title,
+                                    description = strings.setupPerm3Desc,
+                                    granted = readiness.isAccessibilityEnabled,
+                                    actionLabel = if (readiness.isAccessibilityEnabled) strings.commonEnabled else strings.commonEnable,
+                                    testTag = "setup_accessibility_button",
+                                    onClick = onOpenAccessibilitySettings
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onShowImePicker,
+                                        enabled = readiness.isImeEnabled,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("setup_select_ime_button")
+                                    ) {
+                                        Text(
+                                            if (readiness.isImeSelected) strings.setupImeSelected else strings.setupSelectIme,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onRequestNotificationPermission,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("setup_notif_perm_button")
+                                    ) {
+                                        Icon(Icons.Default.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            if (readiness.hasNotificationPermission) strings.setupAlertsReady else strings.setupAllowAlerts,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                PreferenceSwitchRow(
+                                    icon = Icons.Default.Gamepad,
+                                    title = strings.setupTelemetryTitle,
+                                    subtitle = strings.setupTelemetrySub,
+                                    checked = settings.showTelemetryOverlay,
+                                    onCheckedChange = onShowTelemetryChange,
+                                    testTag = "setup_telemetry_switch"
+                                )
+                                PreferenceSwitchRow(
+                                    icon = Icons.Default.Keyboard,
+                                    title = strings.floatingKeyboardTitle,
+                                    subtitle = strings.floatingKeyboardSubtitle,
+                                    checked = settings.floatingKeyboardDefault,
+                                    onCheckedChange = onFloatingKeyboardDefaultChange,
+                                    testTag = "setup_floating_kb_switch"
+                                )
+                                OutlinedButton(
+                                    onClick = onOpenFloatingKeyboard,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("setup_open_floating_kb_button")
+                                ) {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(strings.openFloatingKeyboard)
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsCategory.CLOUD -> {
+                        item {
+                            CloudSaveAccountCard(
+                                user = cloudUser,
+                                syncState = cloudSyncState,
+                                localProfileCount = localProfileCount,
+                                onSignInClick = onCloudSignIn,
+                                onBackupNowClick = onCloudBackupNow,
+                                onRestoreClick = onCloudRestore,
+                                onSignOutClick = onCloudSignOut
+                            )
+                        }
+                        item {
+                            PlatformFeatureCard {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = secondary,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                     Text(
-                                        text = subtitle,
+                                        text = strings.setupInfoNote,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = palette.textSecondary
                                     )
                                 }
                             }
                         }
                     }
                 }
+
+                item { Spacer(Modifier.height(16.dp)) }
             }
+        }
+    }
+}
 
-            item {
-                AppColorSchemeCard(
-                    config = settings.colorScheme,
-                    onConfigChange = onColorSchemeChange
-                )
-            }
-
-            item {
-                FontCustomizationCard(
-                    config = settings.fontConfig,
-                    onConfigChange = onFontConfigChange,
-                    onPickCustomFont = onPickCustomFont
-                )
-            }
-
-            item {
-                FloatingBubbleCustomizationCard(
-                    config = settings.floatingBubble,
-                    onConfigChange = onFloatingBubbleChange,
-                    onPickCustomBubbleIcon = onPickCustomBubbleIcon
-                )
-            }
-
-            item {
-                RecordingQualityCard(
-                    resolution = settings.recordingResolution,
-                    fps = settings.recordingFps,
-                    onResolutionChange = onRecordingResolutionChange,
-                    onFpsChange = onRecordingFpsChange
-                )
-            }
-
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = strings.setupVibrationCardTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = primary
-                        )
-                        VibrationMode.entries.forEach { mode ->
-                            val vibTitle = when (mode) {
-                                VibrationMode.NONE -> strings.vibNoneTitle
-                                VibrationMode.LIGHT -> strings.vibLightTitle
-                                VibrationMode.STRONG -> strings.vibStrongTitle
-                            }
-                            val vibSub = when (mode) {
-                                VibrationMode.NONE -> strings.vibNoneSub
-                                VibrationMode.LIGHT -> strings.vibLightSub
-                                VibrationMode.STRONG -> strings.vibStrongSub
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onVibrationModeChange(mode) }
-                                    .padding(vertical = 4.dp)
-                                    .testTag("setup_vibration_${mode.name.lowercase()}"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = settings.vibrationMode == mode,
-                                    onClick = { onVibrationModeChange(mode) }
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = vibTitle,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = vibSub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = strings.setupPermsCardTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = primary
-                        )
-
-                        PermissionStepRow(
-                            icon = Icons.Default.Layers,
-                            title = strings.setupPerm1Title,
-                            description = strings.setupPerm1Desc,
-                            granted = readiness.canDrawOverlays,
-                            actionLabel = if (readiness.canDrawOverlays) strings.commonGranted else strings.commonOpenSettings,
-                            testTag = "setup_overlay_perm_button",
-                            onClick = onRequestOverlayPermission
-                        )
-
-                        PermissionStepRow(
-                            icon = Icons.Default.Keyboard,
-                            title = strings.setupPerm2Title,
-                            description = strings.setupPerm2Desc,
-                            granted = readiness.isImeEnabled,
-                            actionLabel = if (readiness.isImeEnabled) strings.commonEnabled else strings.setupEnableIme,
-                            testTag = "setup_enable_ime_button",
-                            onClick = onOpenImeSettings
-                        )
-
-                        PermissionStepRow(
-                            icon = Icons.Default.Mouse,
-                            title = strings.setupPerm3Title,
-                            description = strings.setupPerm3Desc,
-                            granted = readiness.isAccessibilityEnabled,
-                            actionLabel = if (readiness.isAccessibilityEnabled) strings.commonEnabled else strings.commonEnable,
-                            testTag = "setup_accessibility_button",
-                            onClick = onOpenAccessibilitySettings
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onShowImePicker,
-                                enabled = readiness.isImeEnabled,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("setup_select_ime_button")
-                            ) {
-                                Text(if (readiness.isImeSelected) strings.setupImeSelected else strings.setupSelectIme)
-                            }
-
-                            OutlinedButton(
-                                onClick = onRequestNotificationPermission,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("setup_notif_perm_button")
-                            ) {
-                                Icon(Icons.Default.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (readiness.hasNotificationPermission) strings.setupAlertsReady else strings.setupAllowAlerts)
-                            }
-                        }
-
-                        PreferenceSwitchRow(
-                            icon = Icons.Default.Keyboard,
-                            title = strings.floatingKeyboardTitle,
-                            subtitle = strings.floatingKeyboardSubtitle,
-                            checked = settings.floatingKeyboardDefault,
-                            onCheckedChange = onFloatingKeyboardDefaultChange,
-                            testTag = "setup_floating_kb_switch"
-                        )
-
-                        OutlinedButton(
-                            onClick = onOpenFloatingKeyboard,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("setup_open_floating_kb_button")
-                        ) {
-                            Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.openFloatingKeyboard)
-                        }
-                    }
-                }
-            }
-
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = strings.setupNotationTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = secondary
-                        )
-                        ControllerNotation.entries.forEach { notation ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onNotationChange(notation) }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = settings.controllerNotation == notation,
-                                    onClick = { onNotationChange(notation) }
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = notation.displayName,
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = strings.setupHudPrefsTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = primary
-                        )
-
-                        Column {
-                            var opacityDraft by remember { mutableFloatStateOf(settings.globalOpacity) }
-                            var opacityDragging by remember { mutableStateOf(false) }
-                            LaunchedEffect(settings.globalOpacity, opacityDragging) {
-                                if (!opacityDragging) opacityDraft = settings.globalOpacity
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(strings.setupGlobalOpacity, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = "${(opacityDraft * 100).roundToInt()}%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = primary
-                                )
-                            }
-                            SmoothSlider(
-                                value = settings.globalOpacity,
-                                onValueChange = { v ->
-                                    opacityDragging = true
-                                    opacityDraft = v
-                                },
-                                onValueChangeFinished = { v ->
-                                    opacityDragging = false
-                                    opacityDraft = v
-                                    onOpacityChange(v)
-                                },
-                                valueRange = 0.25f..1.0f,
-                                accentColor = primary,
-                                modifier = Modifier.testTag("setup_opacity_slider")
-                            )
-                        }
-
-                        PreferenceSwitchRow(
-                            icon = Icons.Default.GridOn,
-                            title = strings.snapToGridTitle,
-                            subtitle = strings.snapToGridSubtitle,
-                            checked = settings.gridSnapEnabled,
-                            onCheckedChange = onGridSnapChange,
-                            testTag = "setup_gridsnap_switch"
-                        )
-                        Column {
-                            val persistedDivsX = settings.gridDivisions.coerceIn(4, 32)
-                            var gridDraft by remember { mutableFloatStateOf(persistedDivsX.toFloat()) }
-                            var gridDragging by remember { mutableStateOf(false) }
-                            LaunchedEffect(persistedDivsX, gridDragging) {
-                                if (!gridDragging) gridDraft = persistedDivsX.toFloat()
-                            }
-                            val displayDivsX = gridDraft.roundToInt().coerceIn(4, 32)
-                            val displayDivsY = (displayDivsX * 0.66f).roundToInt().coerceIn(4, 24)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(strings.gridSizeTitle, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = "${displayDivsX} × ${displayDivsY}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = primary
-                                )
-                            }
-                            SmoothSlider(
-                                value = persistedDivsX.toFloat(),
-                                onValueChange = { v ->
-                                    gridDragging = true
-                                    gridDraft = v
-                                },
-                                onValueChangeFinished = { v ->
-                                    gridDragging = false
-                                    val snapped = v.roundToInt().coerceIn(4, 32)
-                                    gridDraft = snapped.toFloat()
-                                    onGridDivisionsChange(snapped)
-                                },
-                                valueRange = 4f..32f,
-                                accentColor = secondary,
-                                modifier = Modifier.testTag("setup_grid_size_slider")
-                            )
-                        }
-                        PreferenceSwitchRow(
-                            icon = Icons.Default.Gamepad,
-                            title = strings.setupTelemetryTitle,
-                            subtitle = strings.setupTelemetrySub,
-                            checked = settings.showTelemetryOverlay,
-                            onCheckedChange = onShowTelemetryChange,
-                            testTag = "setup_telemetry_switch"
-                        )
-                        PreferenceSwitchRow(
-                            icon = Icons.Default.RocketLaunch,
-                            title = strings.setupAutoLaunchTitle,
-                            subtitle = strings.setupAutoLaunchSub,
-                            checked = settings.autoLaunchGeForceNow,
-                            onCheckedChange = onAutoLaunchChange,
-                            testTag = "setup_autolaunch_switch"
-                        )
-                        PreferenceSwitchRow(
-                            icon = Icons.Default.DarkMode,
-                            title = strings.setupDarkModeTitle,
-                            subtitle = strings.setupDarkModeSub,
-                            checked = settings.darkTheme,
-                            onCheckedChange = onDarkThemeChange,
-                            testTag = "setup_theme_switch"
-                        )
-                    }
-                }
-            }
-
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = null,
-                            tint = secondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = strings.setupInfoNote,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            item { Spacer(Modifier.height(16.dp)) }
+@Composable
+private fun SettingsCategoryIconWithDot(
+    icon: ImageVector,
+    tint: Color,
+    showRedDot: Boolean
+) {
+    Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(21.dp)
+        )
+        if (showRedDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp)
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFFF3B30))
+                    .border(1.5.dp, Color(0xFF0E141B), CircleShape)
+                    .testTag("settings_update_red_dot")
+            )
         }
     }
 }

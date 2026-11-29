@@ -1,14 +1,17 @@
 package com.example.capture
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import com.example.service.ScreenCaptureService
 
 class CaptureConsentActivity : ComponentActivity() {
@@ -34,6 +37,13 @@ class CaptureConsentActivity : ComponentActivity() {
     private var pendingAction: String = ScreenCaptureService.ACTION_TAKE_SCREENSHOT
     private var replaySec: Int = 30
 
+    private val audioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Proceed to MediaProjection consent whether granted (internal game audio ON) or denied (video-only fallback)
+        launchMediaProjectionConsent()
+    }
+
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -56,7 +66,6 @@ class CaptureConsentActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) {
-            // Do not re-prompt automatically on Activity recreation
             promptInFlight = false
             finish()
             return
@@ -66,6 +75,20 @@ class CaptureConsentActivity : ComponentActivity() {
         replaySec = intent?.getIntExtra(EXTRA_REPLAY_SEC, 30) ?: 30
         promptInFlight = true
 
+        val wantsAudioCapture = pendingAction == ScreenCaptureService.ACTION_START_RECORDING ||
+            pendingAction == ScreenCaptureService.ACTION_START_REPLAY
+        val needsAudioPermission = wantsAudioCapture &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+
+        if (needsAudioPermission) {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            launchMediaProjectionConsent()
+        }
+    }
+
+    private fun launchMediaProjectionConsent() {
         val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val config = if (pendingAction == ScreenCaptureService.ACTION_START_GPU_FILTER) {

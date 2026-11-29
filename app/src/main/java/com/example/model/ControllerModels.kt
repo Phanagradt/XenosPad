@@ -34,7 +34,8 @@ enum class ControlShape(val displayName: String) {
 enum class TriggerBehavior(val displayName: String, val subtitle: String) {
     HOLD("Hold", "Pressed while finger touches"),
     TOGGLE("Toggle", "Tap to latch on/off"),
-    TURBO("Turbo", "Auto-repeat rapid fire")
+    TURBO("Turbo", "Auto-repeat rapid fire"),
+    HOLD_AIM_RELEASE_FIRE("Aim → Fire", "Hold to aim, release to fire")
 }
 
 enum class ControlAccent(val displayName: String, val hex: Long) {
@@ -142,6 +143,8 @@ data class VirtualControl(
     val customBackgroundOpacity: Float = 0.90f,
     val customStrokeBase64: String? = null,
     val customStrokeOpacity: Float = 1.0f,
+    val releaseBinding: InputBinding? = null,
+    val releasePulseMs: Int = 90,
     val binding: InputBinding
 )
 

@@ -671,5 +671,248 @@ test("Admin Management System: primary email gate, custom cosmetics, free shop v
   await assertSucceeds(adminDb.collection("cosmetic_items").doc("frame_lime").delete());
 });
 
+test("Layout Workshop: publish, browse published (limit<=50), like/download +1, block spoofed counters & cross-user delete", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const validLayout = {
+    ownerId: ALICE_UID,
+    authorName: "Alice",
+    name: "DBD Survivor Pro Touch",
+    gameTitle: "Dead by Daylight",
+    genre: "FPS",
+    description: "Fast 360 camera spin + skill check button placement",
+    globalOpacity: 0.85,
+    gridSnap: true,
+    controls: [sampleControlMap()],
+    published: true,
+    likesCount: 0,
+    downloadsCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertFails(unauthDb.collection("layout_workshop").doc("ws_dbd_1").set(validLayout));
+  await assertSucceeds(aliceDb.collection("layout_workshop").doc("ws_dbd_1").set(validLayout));
+
+  // Bob can browse published layouts with limit <= 50, cannot query limit > 50
+  await assertSucceeds(bobDb.collection("layout_workshop").where("published", "==", true).limit(30).get());
+  await assertFails(bobDb.collection("layout_workshop").where("published", "==", true).limit(80).get());
+
+  // Bob can like (+1) and record download (+1)
+  await assertSucceeds(
+    bobDb.collection("layout_workshop").doc("ws_dbd_1").collection("likes").doc(BOB_UID).set({
+      userId: BOB_UID,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("layout_workshop").doc("ws_dbd_1").update({ likesCount: 1 }));
+  await assertSucceeds(bobDb.collection("layout_workshop").doc("ws_dbd_1").update({ downloadsCount: 1 }));
+
+  // Bob cannot jump likesCount by +5, decrement downloadsCount, hijack name, or delete Alice's layout
+  await assertFails(bobDb.collection("layout_workshop").doc("ws_dbd_1").update({ likesCount: 6 }));
+  await assertFails(bobDb.collection("layout_workshop").doc("ws_dbd_1").update({ downloadsCount: 0 }));
+  await assertFails(bobDb.collection("layout_workshop").doc("ws_dbd_1").update({ name: "Hijacked", updatedAt: now }));
+  await assertFails(bobDb.collection("layout_workshop").doc("ws_dbd_1").delete());
+
+  // Alice can delete her own published layout
+  await assertSucceeds(aliceDb.collection("layout_workshop").doc("ws_dbd_1").delete());
+});
+
+test("Cosmetic Banners & built-in free shop claim/equip work while blocking unowned equips", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_uid_001", { email: "november112561@gmail.com", email_verified: true }).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      username: "Alice",
+      bio: "Creator",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Admin can create a BANNER cosmetic item
+  await assertSucceeds(
+    adminDb.collection("cosmetic_items").doc("banner_cyber").set({
+      name: "Cyber Grid Banner",
+      description: "Neon cyber grid header",
+      type: "BANNER",
+      availability: "FREE_SHOP",
+      primaryColorHex: 0xFF00E5FF,
+      secondaryColorHex: 0xFF0A1628,
+      textColorHex: 0xFFFFFFFF,
+      borderWidthDp: 2.0,
+      tagText: "",
+      iconPreset: "verified",
+      createdByUid: "admin_uid_001",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice cannot equip banner before owning it
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      equippedBannerId: "builtin_banner_neon",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Alice can claim built-in free shop banner and equip it
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).collection("owned_items").doc("builtin_banner_neon").set({
+      itemId: "builtin_banner_neon",
+      grantedByAdmin: false,
+      grantedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      equippedBannerId: "builtin_banner_neon",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+});
+
+test("Followers, Following & Creator Notifications enforce follow edges and block spam", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      username: "AliceCreator",
+      bio: "Theme Maker",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("public_profiles").doc(BOB_UID).set({
+      userId: BOB_UID,
+      username: "BobFan",
+      bio: "Gamer",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice CANNOT spam Bob with a release notification before Bob follows Alice
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).collection("notifications").doc("notif_spam").set({
+      recipientUid: BOB_UID,
+      senderUid: ALICE_UID,
+      senderName: "AliceCreator",
+      type: "NEW_APP_THEME",
+      title: "New App Theme",
+      body: "Check out my theme!",
+      targetId: "app_theme_1",
+      read: false,
+      createdAt: now,
+    })
+  );
+
+  // Bob follows Alice (writes both following & followers edges and +1 counters)
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("following").doc(ALICE_UID).set({
+      followerUid: BOB_UID,
+      creatorUid: ALICE_UID,
+      displayName: "AliceCreator",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("public_profiles").doc(ALICE_UID).collection("followers").doc(BOB_UID).set({
+      followerUid: BOB_UID,
+      creatorUid: ALICE_UID,
+      displayName: "BobFan",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("public_profiles").doc(ALICE_UID).update({ followersCount: 1 }));
+  await assertSucceeds(bobDb.collection("public_profiles").doc(BOB_UID).update({ followingCount: 1 }));
+
+  // Bob notifies Alice about NEW_FOLLOWER
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_follow_1").set({
+      recipientUid: ALICE_UID,
+      senderUid: BOB_UID,
+      senderName: "BobFan",
+      type: "NEW_FOLLOWER",
+      title: "New Follower",
+      body: "BobFan started following you!",
+      read: false,
+      createdAt: now,
+    })
+  );
+
+  // Now Alice CAN notify her follower Bob when she publishes a new App Theme
+  await assertSucceeds(
+    aliceDb.collection("users").doc(BOB_UID).collection("notifications").doc("notif_theme_1").set({
+      recipientUid: BOB_UID,
+      senderUid: ALICE_UID,
+      senderName: "AliceCreator",
+      type: "NEW_APP_THEME",
+      title: "New App Theme: Neon Pulse",
+      body: "AliceCreator published a custom app theme to the Workshop.",
+      targetId: "app_theme_1",
+      read: false,
+      createdAt: now,
+    })
+  );
+
+  // Bob can read, mark read, and delete his notification; Alice cannot read Bob's inbox
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("notifications").limit(20).get());
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).collection("notifications").limit(20).get());
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).collection("notifications").doc("notif_theme_1").update({ read: true }));
+  await assertSucceeds(bobDb.collection("users").doc(BOB_UID).collection("notifications").doc("notif_theme_1").delete());
+});
+
+test("App Themes Workshop: publish, browse, like/download +1, block tampering & cross-user delete", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const validAppTheme = {
+    ownerId: ALICE_UID,
+    authorName: "AliceCreator",
+    name: "Cyber Compact Pro",
+    description: "Compact 3-col menu shortcuts with neon cyan feature cards",
+    basePlatformTheme: "XENOS_DEFAULT",
+    themeJson: JSON.stringify({ name: "Cyber Compact Pro", shortcutScale: 0.9, shortcutColumns: 3 }),
+    published: true,
+    likesCount: 0,
+    downloadsCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertFails(unauthDb.collection("app_themes").doc("at_1").set(validAppTheme));
+  await assertSucceeds(aliceDb.collection("app_themes").doc("at_1").set(validAppTheme));
+  await assertSucceeds(bobDb.collection("app_themes").where("published", "==", true).limit(30).get());
+  await assertFails(bobDb.collection("app_themes").where("published", "==", true).limit(80).get());
+
+  await assertSucceeds(
+    bobDb.collection("app_themes").doc("at_1").collection("likes").doc(BOB_UID).set({
+      userId: BOB_UID,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("app_themes").doc("at_1").update({ likesCount: 1 }));
+  await assertSucceeds(bobDb.collection("app_themes").doc("at_1").update({ downloadsCount: 1 }));
+  await assertFails(bobDb.collection("app_themes").doc("at_1").update({ likesCount: 9 }));
+  await assertFails(bobDb.collection("app_themes").doc("at_1").delete());
+  await assertSucceeds(aliceDb.collection("app_themes").doc("at_1").delete());
+});
+
+
+
 
 

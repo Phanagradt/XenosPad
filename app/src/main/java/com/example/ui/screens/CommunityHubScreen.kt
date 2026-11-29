@@ -117,22 +117,30 @@ import com.example.model.ButtonThemePreset
 import com.example.model.CommandCatalog
 import com.example.model.CommunityConstants
 import com.example.model.CommunityTopicPost
+import com.example.cloud.WorkshopLayoutItem
+import com.example.model.AppThemeWorkshopItem
 import com.example.model.CommunityUserProfile
 import com.example.model.ControllerNotation
+import com.example.model.ControllerProfile
 import com.example.model.CosmeticItem
 import com.example.model.CosmeticItemType
+import com.example.model.CustomAppThemeConfig
 import com.example.model.PostComment
 import com.example.model.ProfileClipPost
 import com.example.model.ThemeComment
 import com.example.ui.components.AdminRoleBadge
-import com.example.ui.components.CosmeticShopAndWardrobeSheet
+import com.example.ui.components.AppThemeWorkshopSection
 import com.example.ui.components.FullScreenImageViewerDialog
 import com.example.ui.components.ImageCropAspect
 import com.example.ui.components.ImageEditProcessor
 import com.example.ui.components.ImageEditorDialog
 import com.example.ui.components.LayoutStudioHelper
+import com.example.ui.components.NotificationBellButton
 import com.example.ui.components.PlatformAdaptiveProfileHeader
+import com.example.ui.components.PlatformSegmentedTabs
 import com.example.ui.components.VirtualControlCanvasItem
+import androidx.compose.material.icons.filled.DashboardCustomize
+import androidx.compose.material.icons.filled.Gamepad
 import com.example.ui.theme.GeForceLime
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalAppPlatformTheme
@@ -238,19 +246,45 @@ fun CommunityHubScreen(
     onToggleLikeClip: (ProfileClipPost) -> Unit,
     onOpenGalleryForClip: () -> Unit,
     onOpenPublicProfile: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialWorkshopSubTab: Int = 0,
+    workshopAppThemes: List<AppThemeWorkshopItem> = emptyList(),
+    savedCustomAppThemes: List<CustomAppThemeConfig> = emptyList(),
+    activeCustomAppTheme: CustomAppThemeConfig? = null,
+    likedAppThemeIds: Set<String> = emptySet(),
+    isAppThemeWorkshopLoading: Boolean = false,
+    onOpenAppThemeMaker: () -> Unit = {},
+    onApplyCustomAppTheme: (CustomAppThemeConfig?) -> Unit = {},
+    onDownloadWorkshopAppTheme: (AppThemeWorkshopItem) -> Unit = {},
+    onToggleLikeWorkshopAppTheme: (AppThemeWorkshopItem) -> Unit = {},
+    onDeleteWorkshopAppTheme: (String) -> Unit = {},
+    localProfiles: List<ControllerProfile> = emptyList(),
+    workshopLayouts: List<WorkshopLayoutItem> = emptyList(),
+    likedWorkshopLayoutIds: Set<String> = emptySet(),
+    isLayoutWorkshopLoading: Boolean = false,
+    isPublishingLayout: Boolean = false,
+    onRefreshLayoutWorkshop: () -> Unit = {},
+    onPublishLayoutToWorkshop: (ControllerProfile, String, () -> Unit) -> Unit = { _, _, _ -> },
+    onDownloadWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
+    onToggleLikeWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
+    onDeleteWorkshopLayout: (String) -> Unit = {},
+    myFollowingUids: Set<String> = emptySet(),
+    onToggleFollowCreator: (String, String) -> Unit = { _, _ -> },
+    unreadNotificationCount: Int = 0,
+    onOpenNotifications: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
     val isPrimaryAdmin = cloudUser?.isPrimaryAdmin() == true
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var workshopSubTab by remember(initialWorkshopSubTab) { mutableIntStateOf(initialWorkshopSubTab.coerceIn(0, 2)) }
     var inspectingTheme by remember { mutableStateOf<ButtonThemePreset?>(null) }
     var inspectingPost by remember { mutableStateOf<CommunityTopicPost?>(null) }
     var viewingClip by remember { mutableStateOf<ProfileClipPost?>(null) }
     var fullScreenImage by remember { mutableStateOf<Triple<ImageBitmap, String, String>?>(null) }
     var showNewPostDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
-    var showCosmeticShopSheet by remember { mutableStateOf(false) }
+    var showUploadLayoutDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(cloudUser?.uid) {
         onRefresh()
@@ -262,8 +296,9 @@ fun CommunityHubScreen(
                 title = {
                     Text(
                         text = when (selectedTab) {
-                            0 -> "Button Theme Workshop"
-                            1 -> "Community Discussions"
+                            0 -> "Xenos Workshop"
+                            1 -> "Cosmetic Shop"
+                            2 -> "Community Posts"
                             else -> myProfile?.username ?: "My Profile"
                         },
                         fontWeight = FontWeight.Bold
@@ -283,18 +318,13 @@ fun CommunityHubScreen(
                             AdminRoleBadge(size = 28.dp)
                         }
                     }
-                    if (cloudUser != null) {
-                        IconButton(
-                            onClick = { showCosmeticShopSheet = true },
-                            modifier = Modifier.testTag("community_shop_btn")
-                        ) {
-                            Icon(
-                                Icons.Default.Storefront,
-                                contentDescription = "Cosmetic Shop & Wardrobe",
-                                tint = GeForceLime
-                            )
-                        }
-                    }
+                    NotificationBellButton(
+                        unreadCount = unreadNotificationCount,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        onClick = onOpenNotifications,
+                        buttonSize = 44.dp,
+                        iconSize = 22.dp
+                    )
                     IconButton(onClick = onRefresh, modifier = Modifier.testTag("community_refresh_btn")) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
@@ -306,50 +336,114 @@ fun CommunityHubScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 val tabs = listOf(
                     Triple(0, "Workshop", Icons.Default.Palette),
-                    Triple(1, "Posts", Icons.Default.Forum),
-                    Triple(2, "Profile", Icons.Default.Person)
+                    Triple(1, "Shop", Icons.Default.Storefront),
+                    Triple(2, "Posts", Icons.Default.Forum),
+                    Triple(3, "Profile", Icons.Default.Person)
                 )
                 tabs.forEachIndexed { idx, (tabIdx, label, icon) ->
                     SegmentedButton(
                         selected = selectedTab == tabIdx,
                         onClick = { selectedTab = tabIdx },
                         shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
-                        icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp)) },
                         modifier = Modifier.testTag("community_tab_${label.lowercase()}")
                     ) {
-                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
 
             when (selectedTab) {
-                0 -> WorkshopTabContent(
-                    cloudUser = cloudUser,
-                    localThemes = localThemes,
-                    activeThemeId = activeThemeId,
-                    workshopThemes = workshopThemes,
-                    likedThemeIds = likedThemeIds,
-                    favoriteThemeIds = favoriteThemeIds,
-                    isLoading = isLoading,
-                    notation = notation,
-                    onSignIn = onSignIn,
-                    onCreateTheme = onCreateTheme,
-                    onEditTheme = onEditTheme,
-                    onActivateTheme = onActivateTheme,
-                    onDeleteLocalTheme = onDeleteLocalTheme,
-                    onInspectTheme = { inspectingTheme = it },
-                    onToggleLikeTheme = onToggleLikeTheme,
-                    onToggleFavoriteTheme = onToggleFavoriteTheme,
-                    onOpenAuthorProfile = onOpenPublicProfile
+                // 0 = Unified Workshop Hub: Button Themes | App Themes | Button Layouts
+                0 -> {
+                    PlatformSegmentedTabs(
+                        tabs = listOf(
+                            "Buttons" to Icons.Default.Palette,
+                            "App Themes" to Icons.Default.DashboardCustomize,
+                            "Layouts" to Icons.Default.Gamepad
+                        ),
+                        selectedIndex = workshopSubTab,
+                        onSelect = { sub ->
+                            workshopSubTab = sub
+                            if (sub == 2) onRefreshLayoutWorkshop()
+                        },
+                        testTagPrefix = "workshop_subtab"
+                    )
+
+                    when (workshopSubTab) {
+                        0 -> WorkshopTabContent(
+                            cloudUser = cloudUser,
+                            localThemes = localThemes,
+                            activeThemeId = activeThemeId,
+                            workshopThemes = workshopThemes,
+                            likedThemeIds = likedThemeIds,
+                            favoriteThemeIds = favoriteThemeIds,
+                            isLoading = isLoading,
+                            notation = notation,
+                            onSignIn = onSignIn,
+                            onCreateTheme = onCreateTheme,
+                            onEditTheme = onEditTheme,
+                            onActivateTheme = onActivateTheme,
+                            onDeleteLocalTheme = onDeleteLocalTheme,
+                            onInspectTheme = { inspectingTheme = it },
+                            onToggleLikeTheme = onToggleLikeTheme,
+                            onToggleFavoriteTheme = onToggleFavoriteTheme,
+                            onOpenAuthorProfile = onOpenPublicProfile
+                        )
+
+                        1 -> AppThemeWorkshopSection(
+                            workshopAppThemes = workshopAppThemes,
+                            savedCustomThemes = savedCustomAppThemes,
+                            activeCustomTheme = activeCustomAppTheme,
+                            likedAppThemeIds = likedAppThemeIds,
+                            myFollowingUids = myFollowingUids,
+                            currentUserUid = cloudUser?.uid,
+                            isLoading = isAppThemeWorkshopLoading,
+                            onOpenThemeMaker = onOpenAppThemeMaker,
+                            onApplySavedTheme = { onApplyCustomAppTheme(it) },
+                            onResetDefaultTheme = { onApplyCustomAppTheme(null) },
+                            onDownloadAndApply = onDownloadWorkshopAppTheme,
+                            onToggleLike = onToggleLikeWorkshopAppTheme,
+                            onDeleteWorkshopTheme = onDeleteWorkshopAppTheme,
+                            onOpenAuthorProfile = onOpenPublicProfile,
+                            onToggleFollowCreator = onToggleFollowCreator
+                        )
+
+                        else -> LayoutWorkshopTabContent(
+                            cloudUser = cloudUser,
+                            localProfiles = localProfiles,
+                            workshopLayouts = workshopLayouts,
+                            likedIds = likedWorkshopLayoutIds,
+                            isLoading = isLayoutWorkshopLoading,
+                            isPublishing = isPublishingLayout,
+                            onSignInClick = onSignIn,
+                            onRefresh = onRefreshLayoutWorkshop,
+                            onOpenUploadPicker = { showUploadLayoutDialog = true },
+                            onDownloadLayout = onDownloadWorkshopLayout,
+                            onToggleLike = onToggleLikeWorkshopLayout,
+                            onDeleteLayout = onDeleteWorkshopLayout
+                        )
+                    }
+                }
+
+                // 1 = Dedicated Full Cosmetic Shop Storefront (NO pop-up!)
+                1 -> ShopStorefrontScreen(
+                    profile = myProfile,
+                    cosmeticItems = cosmeticItems,
+                    ownedItemIds = myOwnedCosmeticIds,
+                    isSignedIn = cloudUser != null,
+                    onClaimFreeItem = onClaimFreeCosmetic,
+                    onEquipItem = onEquipCosmetic
                 )
 
-                1 -> DiscussionsTabContent(
+                // 2 = Community Discussions
+                2 -> DiscussionsTabContent(
                     cloudUser = cloudUser,
                     posts = communityPosts,
                     likedPostIds = likedPostIds,
@@ -363,7 +457,8 @@ fun CommunityHubScreen(
                     onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) }
                 )
 
-                2 -> ProfileContentBody(
+                // 3 = My Profile
+                else -> ProfileContentBody(
                     isOwnProfile = true,
                     isPrimaryAdmin = isPrimaryAdmin,
                     currentUserUid = cloudUser?.uid,
@@ -379,7 +474,7 @@ fun CommunityHubScreen(
                     notation = notation,
                     onSignIn = onSignIn,
                     onEditProfileClick = { showEditProfileDialog = true },
-                    onOpenShopClick = { showCosmeticShopSheet = true },
+                    onOpenShopClick = { selectedTab = 1 },
                     onOpenAdminPanelClick = onOpenAdminPanel,
                     onCreateTheme = onCreateTheme,
                     onEditDraftTheme = onEditTheme,
@@ -492,14 +587,17 @@ fun CommunityHubScreen(
         )
     }
 
-    if (showCosmeticShopSheet && cloudUser != null) {
-        CosmeticShopAndWardrobeSheet(
-            profile = myProfile,
-            cosmeticItems = cosmeticItems,
-            ownedItemIds = myOwnedCosmeticIds,
-            onClaimFreeItem = onClaimFreeCosmetic,
-            onEquipItem = onEquipCosmetic,
-            onDismiss = { showCosmeticShopSheet = false }
+    if (showUploadLayoutDialog) {
+        UploadLayoutToWorkshopDialog(
+            localProfiles = localProfiles,
+            initialProfile = localProfiles.firstOrNull { it.isActive } ?: localProfiles.firstOrNull(),
+            isPublishing = isPublishingLayout,
+            onDismiss = { showUploadLayoutDialog = false },
+            onPublish = { profile, desc ->
+                onPublishLayoutToWorkshop(profile, desc) {
+                    showUploadLayoutDialog = false
+                }
+            }
         )
     }
 }
@@ -535,7 +633,9 @@ fun UserProfileScreen(
     onLoadPostComments: (String, (List<PostComment>) -> Unit) -> Unit,
     onAddPostComment: (String, String, (PostComment?) -> Unit) -> Unit,
     onDeletePostComment: (String, String, () -> Unit) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isFollowing: Boolean = false,
+    onToggleFollow: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -600,7 +700,9 @@ fun UserProfileScreen(
                 onInspectPost = { inspectingPost = it },
                 onToggleLikePost = onToggleLikePost,
                 onDeletePost = onDeletePost,
-                onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) }
+                onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) },
+                isFollowing = isFollowing,
+                onToggleFollow = onToggleFollow
             )
         }
     }
@@ -1392,7 +1494,9 @@ private fun ProfileContentBody(
     onInspectPost: (CommunityTopicPost) -> Unit,
     onToggleLikePost: (CommunityTopicPost) -> Unit,
     onDeletePost: (String) -> Unit,
-    onOpenFullScreenImage: (ImageBitmap, String, String) -> Unit
+    onOpenFullScreenImage: (ImageBitmap, String, String) -> Unit,
+    isFollowing: Boolean = false,
+    onToggleFollow: (() -> Unit)? = null
 ) {
     if (isOwnProfile && currentUserUid == null) {
         Box(modifier = Modifier.fillMaxSize().padding(top = 24.dp)) {
@@ -1409,6 +1513,7 @@ private fun ProfileContentBody(
     val itemById = remember(cosmeticItems) { cosmeticItems.associateBy { it.id } }
     val equippedFrame = profile?.equippedFrameId?.let { itemById[it] }
     val equippedNameTag = profile?.equippedNameTagId?.let { itemById[it] }
+    val equippedBanner = profile?.equippedBannerId?.let { itemById[it] }
     val equippedVerificationIcon = profile?.equippedVerificationIconId?.let { itemById[it] }
 
     var profileSubTab by remember { mutableIntStateOf(0) } // 0=Clips, 1=Themes, 2=Posts
@@ -1419,7 +1524,7 @@ private fun ProfileContentBody(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Platform-Adaptive Profile Header (Steam, Epic Games, Xbox, Switch, PlayStation 5, or Xenos Default)
-        // preserving equipped cosmetics and top-right Admin/Verified role badges
+        // preserving equipped cosmetics, Banner, Followers/Following, and top-right Admin/Verified role badges
         item(key = "profile_header") {
             PlatformAdaptiveProfileHeader(
                 platformTheme = platformTheme,
@@ -1434,7 +1539,10 @@ private fun ProfileContentBody(
                 isPrimaryAdmin = isPrimaryAdmin,
                 onEditProfileClick = onEditProfileClick,
                 onOpenShopClick = onOpenShopClick,
-                onOpenAdminPanelClick = onOpenAdminPanelClick
+                onOpenAdminPanelClick = onOpenAdminPanelClick,
+                equippedBanner = equippedBanner,
+                isFollowing = isFollowing,
+                onToggleFollow = onToggleFollow
             )
         }
 

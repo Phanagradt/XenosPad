@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -397,6 +399,104 @@ fun verificationPresetVector(presetWireId: String?): ImageVector {
 }
 
 /**
+ * Renders a user's equipped custom Profile Banner (rich gradient + optional uploaded banner artwork
+ * and caption watermark).
+ */
+@Composable
+fun ProfileBannerSurface(
+    bannerItem: CosmeticItem?,
+    modifier: Modifier = Modifier,
+    height: Dp = 84.dp,
+    cornerRadius: Dp = 12.dp
+) {
+    val bannerBmp = remember(bannerItem?.imageBase64) {
+        ButtonImageCodec.decodeBase64ToImageBitmap(bannerItem?.imageBase64)
+    }
+    val shape = RoundedCornerShape(cornerRadius)
+    val bgBrush = if (bannerItem != null) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(bannerItem.primaryColorHex),
+                Color(bannerItem.secondaryColorHex),
+                Color(bannerItem.primaryColorHex).copy(alpha = 0.65f)
+            )
+        )
+    } else {
+        Brush.horizontalGradient(
+            listOf(Color(0xFF152238), Color(0xFF0B1220))
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(shape)
+            .background(bgBrush)
+            .border(
+                width = (bannerItem?.borderWidthDp ?: 1.2f).coerceIn(0.8f, 3.0f).dp,
+                color = if (bannerItem != null) Color(bannerItem.primaryColorHex).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.14f),
+                shape = shape
+            )
+            .testTag("profile_banner_${bannerItem?.id ?: "default"}")
+    ) {
+        if (bannerBmp != null) {
+            Image(
+                bitmap = bannerBmp,
+                contentDescription = bannerItem?.name ?: "Profile Banner",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.48f))
+                        )
+                    )
+            )
+        } else {
+            // Subtle glossy highlight bands for non-image gradient banners
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.16f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.32f)
+                            )
+                        )
+                    )
+            )
+        }
+        val tagCaption = bannerItem?.tagText?.ifBlank { bannerItem.name }.orEmpty()
+        if (tagCaption.isNotBlank()) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = tagCaption.uppercase(),
+                    color = Color(bannerItem?.textColorHex ?: 0xFFFFFFFFL),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
  * Compact visual preview tile for any CosmeticItem (used in Admin Panel, Shop, and Wardrobe).
  */
 @Composable
@@ -423,6 +523,13 @@ fun CosmeticItemPreviewTile(
                 }
                 CosmeticItemType.NAME_TAG -> {
                     ProfileNameTagChip(item = item)
+                }
+                CosmeticItemType.BANNER -> {
+                    ProfileBannerSurface(
+                        bannerItem = item,
+                        height = 44.dp,
+                        cornerRadius = 8.dp
+                    )
                 }
                 CosmeticItemType.VERIFICATION_ICON -> {
                     ProfileVerificationIconBadge(item = item, size = 32.dp)

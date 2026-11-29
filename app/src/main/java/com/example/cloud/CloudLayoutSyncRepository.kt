@@ -615,8 +615,21 @@ class CloudLayoutSyncRepository(
                 "strokeWidthDp" to ctrl.strokeWidthDp.toDouble(),
                 "customBackgroundOpacity" to ctrl.customBackgroundOpacity.toDouble(),
                 "customStrokeOpacity" to ctrl.customStrokeOpacity.toDouble(),
+                "releasePulseMs" to ctrl.releasePulseMs,
                 "binding" to bindingMap
             )
+            ctrl.releaseBinding?.let { rb ->
+                result["releaseBinding"] = mapOf(
+                    "id" to rb.id,
+                    "domain" to rb.domain.name,
+                    "primaryKeyCode" to rb.primaryKeyCode,
+                    "secondaryKeyCode" to rb.secondaryKeyCode,
+                    "modifierMetaState" to rb.modifierMetaState,
+                    "codeLabel" to rb.codeLabel,
+                    "commandTitle" to rb.commandTitle,
+                    "axisPair" to rb.axisPair.name
+                )
+            }
             ctrl.customBackgroundColorHex?.let { result["customBackgroundColorHex"] = it }
             ctrl.customStrokeColorHex?.let { result["customStrokeColorHex"] = it }
             if (!customImageOverride.isNullOrBlank()) {
@@ -713,6 +726,22 @@ class CloudLayoutSyncRepository(
                 axisPair = AxisPair.entries.firstOrNull { it.name == rawBinding["axisPair"] } ?: AxisPair.NONE
             )
 
+            val rawReleaseBinding = map["releaseBinding"] as? Map<*, *>
+            val releaseBinding = rawReleaseBinding?.let { rb ->
+                InputBinding(
+                    id = (rb["id"] as? String)?.takeIf { it.isNotBlank() } ?: "rel_$id",
+                    domain = BindingDomain.entries.firstOrNull { it.name == rb["domain"] }
+                        ?: BindingDomain.MOUSE,
+                    primaryKeyCode = (rb["primaryKeyCode"] as? Number)?.toInt() ?: KeyEvent.KEYCODE_BUTTON_1,
+                    secondaryKeyCode = (rb["secondaryKeyCode"] as? Number)?.toInt() ?: KeyEvent.KEYCODE_UNKNOWN,
+                    modifierMetaState = (rb["modifierMetaState"] as? Number)?.toInt() ?: 0,
+                    codeLabel = (rb["codeLabel"] as? String)?.ifBlank { "LMB" } ?: "LMB",
+                    commandTitle = (rb["commandTitle"] as? String)?.ifBlank { "Fire" } ?: "Fire",
+                    axisPair = AxisPair.entries.firstOrNull { it.name == rb["axisPair"] } ?: AxisPair.NONE
+                )
+            }
+            val releasePulseMs = ((map["releasePulseMs"] as? Number)?.toInt() ?: 90).coerceIn(35, 260)
+
             return VirtualControl(
                 id = id,
                 label = label,
@@ -750,6 +779,8 @@ class CloudLayoutSyncRepository(
                 customBackgroundOpacity = customBackgroundOpacity,
                 customStrokeBase64 = customStrokeBase64,
                 customStrokeOpacity = customStrokeOpacity,
+                releaseBinding = releaseBinding,
+                releasePulseMs = releasePulseMs,
                 binding = binding
             )
         }

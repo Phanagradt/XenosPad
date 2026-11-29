@@ -21,7 +21,6 @@ import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -35,6 +34,7 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.capture.AvScreenRecorder
 import com.example.capture.CaptureBridge
 import com.example.capture.CaptureConsentActivity
 import com.example.filter.GameFilterBridge
@@ -198,7 +198,7 @@ class ScreenCaptureService : Service() {
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
-    private var mediaRecorder: MediaRecorder? = null
+    private var avRecorder: AvScreenRecorder? = null
     private var persistentRecorderSurface: Surface? = null
 
     private var captureWidth = 1280
@@ -654,30 +654,37 @@ class ScreenCaptureService : Service() {
         val file1 = File(ringDir, "chunk_${System.currentTimeMillis()}.mp4")
         val chunk1 = ReplayChunk(file1, System.currentTimeMillis())
 
-        runCatching { mediaRecorder?.release() }
-        mediaRecorder = null
+        runCatching { avRecorder?.release() }
+        avRecorder = null
 
-        val recorder = buildConfiguredRecorder(file1, maxDurationMs = chunkMs.toInt())
-        val prepared = runCatching {
-            recorder.setOnInfoListener { _, what, _ ->
-                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED &&
-                    CaptureBridge.isInstantReplayOn.value
-                ) {
+        val recorder = AvScreenRecorder(
+            context = applicationContext,
+            mediaProjection = proj,
+            outputFile = file1,
+            width = captureWidth,
+            height = captureHeight,
+            fps = captureFps,
+            videoBitrate = captureBitrate,
+            captureInternalAudio = true,
+            maxDurationMs = chunkMs,
+            onMaxDurationReached = {
+                if (CaptureBridge.isInstantReplayOn.value) {
                     finalizeCurrentReplayChunkIntoQueue()
                     startReplaySegmentRecorder()
                 }
             }
-            recorder.prepare()
-        }.isSuccess
+        )
+        val prepared = recorder.prepare()
+        val surface = recorder.inputSurface
 
-        if (!prepared) {
+        if (!prepared || surface == null) {
             runCatching { recorder.release() }
+            file1.delete()
             CaptureBridge.postBanner("Unable to start Replay encoder")
             stopAllAndTearDown(postBanner = false)
             return
         }
 
-        val surface = recorder.surface
         if (!attachOrCreateVirtualDisplay(proj, "NexusReplayVD", surface)) {
             runCatching { recorder.release() }
             file1.delete()
@@ -686,14 +693,14 @@ class ScreenCaptureService : Service() {
             return
         }
 
-        mediaRecorder = recorder
+        avRecorder = recorder
         currentReplayChunk = chunk1
         persistentRecorderSurface = surface
 
-        val started = runCatching { recorder.start(); true }.getOrDefault(false)
+        val started = recorder.start()
         if (!started) {
             runCatching { recorder.release() }
-            mediaRecorder = null
+            avRecorder = null
             currentReplayChunk = null
             file1.delete()
             CaptureBridge.postBanner("Could not start Instant Replay")
@@ -718,12 +725,11 @@ class ScreenCaptureService : Service() {
 
     private fun finalizeCurrentReplayChunkIntoQueue() {
         replayRotateJob?.cancel()
-        val mr = mediaRecorder
-        mediaRecorder = null
+        val rec = avRecorder
+        avRecorder = null
         var stopOk = false
-        if (mr != null) {
-            stopOk = runCatching { mr.stop(); true }.getOrDefault(false)
-            runCatching { mr.release() }
+        if (rec != null) {
+            stopOk = runCatching { rec.stopAndRelease() }.getOrDefault(false)
         }
         currentReplayChunk?.let { chunk ->
             chunk.endedAtMs = System.currentTimeMillis()
@@ -829,10 +835,20 @@ class ScreenCaptureService : Service() {
         currentRecordingFile = outFile
         CaptureBridge.setActiveRecordingFile(outFile.absolutePath)
 
-        runCatching { mediaRecorder?.release() }
-        val recorder = buildConfiguredRecorder(outFile, maxDurationMs = 0)
-        val prepared = runCatching { recorder.prepare(); true }.getOrDefault(false)
-        if (!prepared) {
+        runCatching { avRecorder?.release() }
+        val recorder = AvScreenRecorder(
+            context = applicationContext,
+            mediaProjection = proj,
+            outputFile = outFile,
+            width = captureWidth,
+            height = captureHeight,
+            fps = captureFps,
+            videoBitrate = captureBitrate,
+            captureInternalAudio = true
+        )
+        val prepared = recorder.prepare()
+        val surface = recorder.inputSurface
+        if (!prepared || surface == null) {
             runCatching { recorder.release() }
             outFile.delete()
             currentRecordingFile = null
@@ -841,7 +857,6 @@ class ScreenCaptureService : Service() {
             stopAllAndTearDown(postBanner = false)
             return
         }
-        val surface = recorder.surface
         if (!attachOrCreateVirtualDisplay(proj, "NexusRecordVD", surface)) {
             runCatching { recorder.release() }
             outFile.delete()
@@ -852,13 +867,13 @@ class ScreenCaptureService : Service() {
             return
         }
 
-        mediaRecorder = recorder
+        avRecorder = recorder
         persistentRecorderSurface = surface
 
-        val started = runCatching { recorder.start(); true }.getOrDefault(false)
+        val started = recorder.start()
         if (!started) {
             runCatching { recorder.release() }
-            mediaRecorder = null
+            avRecorder = null
             outFile.delete()
             currentRecordingFile = null
             CaptureBridge.setActiveRecordingFile(null)
@@ -869,8 +884,9 @@ class ScreenCaptureService : Service() {
 
         recordingStartMs = System.currentTimeMillis()
         CaptureBridge.setRecordingState(true, 0L)
-        promoteForeground("Recording ${captureWidth}×${captureHeight} @ ${captureFps} FPS • XenosPad")
-        CaptureBridge.postBanner("Recording Started (${captureWidth}×${captureHeight} • ${captureFps} FPS)")
+        val audioTag = if (recorder.hasAudioTrack) "Game Audio ON" else "Video Only"
+        promoteForeground("Recording ${captureWidth}×${captureHeight} @ ${captureFps} FPS • $audioTag")
+        CaptureBridge.postBanner("Recording Started (${captureWidth}×${captureHeight} • $audioTag)")
 
         recordingTickerJob?.cancel()
         recordingTickerJob = serviceScope.launch {
@@ -884,12 +900,11 @@ class ScreenCaptureService : Service() {
     private fun stopManualRecording(tearDownAfter: Boolean) {
         recordingTickerJob?.cancel()
         CaptureBridge.setRecordingState(false, 0L)
-        val mr = mediaRecorder
-        mediaRecorder = null
+        val rec = avRecorder
+        avRecorder = null
         var stopOk = false
-        if (mr != null) {
-            stopOk = runCatching { mr.stop(); true }.getOrDefault(false)
-            runCatching { mr.release() }
+        if (rec != null) {
+            stopOk = runCatching { rec.stopAndRelease() }.getOrDefault(false)
         }
         val savedFile = currentRecordingFile
         currentRecordingFile = null
@@ -917,27 +932,6 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun buildConfiguredRecorder(outputFile: File, maxDurationMs: Int): MediaRecorder {
-        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(this)
-        } else {
-            MediaRecorder()
-        }
-        return recorder.apply {
-            setVideoSource(MediaRecorder.VideoSource.SURFACE)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setOutputFile(outputFile.absolutePath)
-            setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            setVideoSize(captureWidth, captureHeight)
-            setVideoFrameRate(captureFps)
-            setVideoEncodingBitRate(captureBitrate)
-            if (maxDurationMs > 0) {
-                setMaxDuration(maxDurationMs)
-            }
-        }
-    }
-
     private fun muxMp4Segments(segments: List<File>, outFile: File): Boolean {
         if (segments.size == 1) {
             return runCatching {
@@ -949,51 +943,108 @@ class ScreenCaptureService : Service() {
         return try {
             val buffer = ByteBuffer.allocate(512 * 1024)
             val bufferInfo = MediaCodec.BufferInfo()
-            var outTrackIndex = -1
-            var ptsOffsetUs = 0L
+            var outVideoTrack = -1
+            var outAudioTrack = -1
+            var videoPtsOffsetUs = 0L
+            var audioPtsOffsetUs = 0L
+
+            // Inspect first valid segment to declare both video and audio tracks before muxer.start()
+            for (file in segments) {
+                val probe = MediaExtractor()
+                try {
+                    probe.setDataSource(file.absolutePath)
+                    var vFmt: MediaFormat? = null
+                    var aFmt: MediaFormat? = null
+                    for (i in 0 until probe.trackCount) {
+                        val fmt = probe.getTrackFormat(i)
+                        val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                        if (mime.startsWith("video/") && vFmt == null) vFmt = fmt
+                        if (mime.startsWith("audio/") && aFmt == null) aFmt = fmt
+                    }
+                    if (vFmt != null) {
+                        muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                        outVideoTrack = muxer!!.addTrack(vFmt)
+                        if (aFmt != null) {
+                            outAudioTrack = muxer!!.addTrack(aFmt)
+                        }
+                        muxer!!.start()
+                        break
+                    }
+                } finally {
+                    runCatching { probe.release() }
+                }
+            }
+            val activeMuxer = muxer ?: return false
 
             segments.forEach { file ->
-                val extractor = MediaExtractor()
+                // Copy video track samples
+                val vExtractor = MediaExtractor()
                 try {
-                    extractor.setDataSource(file.absolutePath)
+                    vExtractor.setDataSource(file.absolutePath)
                     var videoTrack = -1
-                    var trackFormat: MediaFormat? = null
-                    for (i in 0 until extractor.trackCount) {
-                        val fmt = extractor.getTrackFormat(i)
-                        val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                    for (i in 0 until vExtractor.trackCount) {
+                        val mime = vExtractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
                         if (mime.startsWith("video/")) {
                             videoTrack = i
-                            trackFormat = fmt
                             break
                         }
                     }
-                    if (videoTrack >= 0 && trackFormat != null) {
-                        extractor.selectTrack(videoTrack)
-                        if (muxer == null) {
-                            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                            outTrackIndex = muxer!!.addTrack(trackFormat)
-                            muxer!!.start()
-                        }
+                    if (videoTrack >= 0 && outVideoTrack >= 0) {
+                        vExtractor.selectTrack(videoTrack)
                         var maxLocalPtsUs = 0L
                         while (true) {
                             bufferInfo.offset = 0
-                            bufferInfo.size = extractor.readSampleData(buffer, 0)
+                            bufferInfo.size = vExtractor.readSampleData(buffer, 0)
                             if (bufferInfo.size < 0) break
-                            val sampleTime = extractor.sampleTime.coerceAtLeast(0L)
+                            val sampleTime = vExtractor.sampleTime.coerceAtLeast(0L)
                             maxLocalPtsUs = maxOf(maxLocalPtsUs, sampleTime)
-                            bufferInfo.presentationTimeUs = ptsOffsetUs + sampleTime
-                            bufferInfo.flags = extractor.sampleFlags
-                            muxer!!.writeSampleData(outTrackIndex, buffer, bufferInfo)
-                            extractor.advance()
+                            bufferInfo.presentationTimeUs = videoPtsOffsetUs + sampleTime
+                            bufferInfo.flags = vExtractor.sampleFlags
+                            activeMuxer.writeSampleData(outVideoTrack, buffer, bufferInfo)
+                            vExtractor.advance()
                         }
                         val frameStepUs = 1_000_000L / captureFps.coerceAtLeast(24)
-                        ptsOffsetUs += maxLocalPtsUs + frameStepUs
+                        videoPtsOffsetUs += maxLocalPtsUs + frameStepUs
                     }
                 } finally {
-                    runCatching { extractor.release() }
+                    runCatching { vExtractor.release() }
+                }
+
+                // Copy audio track samples (game & GeForce NOW sound)
+                if (outAudioTrack >= 0) {
+                    val aExtractor = MediaExtractor()
+                    try {
+                        aExtractor.setDataSource(file.absolutePath)
+                        var audioTrack = -1
+                        for (i in 0 until aExtractor.trackCount) {
+                            val mime = aExtractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                            if (mime.startsWith("audio/")) {
+                                audioTrack = i
+                                break
+                            }
+                        }
+                        if (audioTrack >= 0) {
+                            aExtractor.selectTrack(audioTrack)
+                            var maxAudioLocalPtsUs = 0L
+                            while (true) {
+                                bufferInfo.offset = 0
+                                bufferInfo.size = aExtractor.readSampleData(buffer, 0)
+                                if (bufferInfo.size < 0) break
+                                val sampleTime = aExtractor.sampleTime.coerceAtLeast(0L)
+                                maxAudioLocalPtsUs = maxOf(maxAudioLocalPtsUs, sampleTime)
+                                bufferInfo.presentationTimeUs = audioPtsOffsetUs + sampleTime
+                                bufferInfo.flags = aExtractor.sampleFlags
+                                activeMuxer.writeSampleData(outAudioTrack, buffer, bufferInfo)
+                                aExtractor.advance()
+                            }
+                            audioPtsOffsetUs = maxOf(audioPtsOffsetUs + maxAudioLocalPtsUs + 23_220L, videoPtsOffsetUs)
+                        }
+                    } finally {
+                        runCatching { aExtractor.release() }
+                    }
                 }
             }
-            muxer != null
+            true
         } catch (_: Exception) {
             false
         } finally {
@@ -1023,12 +1074,11 @@ class ScreenCaptureService : Service() {
         CaptureBridge.setRecordingState(false, 0L)
         CaptureBridge.setActiveRecordingFile(null)
 
-        val mr = mediaRecorder
-        mediaRecorder = null
+        val rec = avRecorder
+        avRecorder = null
         var stopOk = false
-        if (mr != null) {
-            stopOk = runCatching { mr.stop(); true }.getOrDefault(false)
-            runCatching { mr.release() }
+        if (rec != null) {
+            stopOk = runCatching { rec.stopAndRelease() }.getOrDefault(false)
         }
         val abandonedFile = currentRecordingFile
         currentRecordingFile = null
@@ -1102,7 +1152,7 @@ class ScreenCaptureService : Service() {
         GameFilterBridge.setGpuShaderActive(false)
         CaptureBridge.setInstantReplayOn(false)
         CaptureBridge.setRecordingState(false, 0L)
-        runCatching { mediaRecorder?.release() }
+        runCatching { avRecorder?.release() }
         runCatching { persistentRecorderSurface?.release() }
         runCatching { virtualDisplay?.release() }
         mediaProjection?.let {

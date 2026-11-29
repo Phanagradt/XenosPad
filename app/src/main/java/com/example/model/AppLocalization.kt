@@ -322,14 +322,16 @@ class NexusStrings internal constructor() {
 
     // What's New Popup
     var whatsNewBadge: String = "WHAT'S NEW"; internal set
-    var whatsNewTitle: String = "Welcome to XenosPad"; internal set
-    var whatsNewSubtitle: String = "Here's everything new in this release:"; internal set
-    var whatsNewGotIt: String = "Awesome, Let's Play!"; internal set
+    var whatsNewTitle: String = "What's New"; internal set
+    var whatsNewSubtitle: String = "Here's what we added in this update:"; internal set
+    var whatsNewGotIt: String = "Got it"; internal set
     var whatsNewItems: List<Pair<String, String>> = listOf(
-        "Layout Studio Pro Button Customization" to "Resize custom button icon size & opacity, hide blank labels cleanly with no dark bar, toggle/style button background & stroke (or upload custom BG/stroke images), and drag X/Y/corner dots for free-style resizing.",
-        "Fixed Controller Layouts (Web Play & Overlay)" to "Upgraded the Virtual Xbox 360 Gamepad bridge for GeForce NOW Web Play (XInput ID, prototype hook & late-listener replay) and fixed analog stick & D-pad routing in Overlay mode.",
-        "Custom Button Theme Studio & Workshop" to "Create per-button theme presets (e.g. DBD style) with Draft & Test mode before publishing to the community Button Theme Workshop—downloaded themes auto-style every new button you add.",
-        "Community Profiles, Clips & Discussions" to "Set your custom username & profile picture, post recorded gameplay clips from Gallery to your profile, and like, favorite, comment & discuss topics with other players."
+        "PS5, Switch & Xbox Cloud" to "Try the new PS5 and Switch themes (with light/dark mode), play Xbox Cloud, or connect to your PC with Steam Link.",
+        "Hold to Aim, Release to Fire" to "Hold a button to aim and let go to fire right away — toggle it in any button's settings.",
+        "All-in-One Workshop & Theme Maker" to "Find Button Themes, App Themes, and Layouts in one place, or make your own app theme and resize menu shortcuts.",
+        "Full Cosmetic Shop" to "Browse Profile Frames, Name Tags, Banners, and Badges in their own dedicated Shop tab.",
+        "Followers & Bell Inbox" to "Follow creators you like and tap the bell icon to see when they drop new themes, layouts, or posts.",
+        "Pinned Games, Queue & Audio Fix" to "Search to pin games with custom logos, auto-wait in GeForce NOW queues, save instant replays, and record with working game audio."
     ); internal set
 
     // Cloud Layout Save (Optional Google Sign-In)
@@ -750,15 +752,16 @@ object AppLocalization {
         menuOpenApp = "เปิดแอป XenosPad"
 
         whatsNewBadge = "มีอะไรใหม่"
-        whatsNewTitle = "ยินดีต้อนรับสู่ XenosPad"
-        whatsNewSubtitle = "อัปเดตและฟีเจอร์ใหม่ทั้งหมดในเวอร์ชันนี้:"
-        whatsNewGotIt = "เยี่ยมเลย เริ่มใช้งาน!"
+        whatsNewTitle = "อัปเดตใหม่"
+        whatsNewSubtitle = "สิ่งที่เพิ่มเข้ามาในเวอร์ชันนี้:"
+        whatsNewGotIt = "เข้าใจแล้ว"
         whatsNewItems = listOf(
-            "แปลภาษาไทยและทุกภาษาครบทั้งแอป" to "แปลครบทุกหน้า ทั้งฟิลเตอร์ Freestyle, แกลเลอรี, คุณภาพวิดีโอ, อัปเดตแอป, หน้าหลัก, โปรไฟล์ และตั้งค่า",
-            "อัปเดตทับเวอร์ชันเดิมได้จริง ไม่ต้องลบแอป" to "แก้ระบบเซ็นลายเซ็น APK บน GitHub และตรวจเช็กลายเซ็นก่อนติดตั้ง เพื่อให้ทุกอัปเดตในอนาคตติดตั้งทับได้ทันที",
-            "ผสมสีธีมแอปเอง 2–3 สี และเปลี่ยนฟอนต์ได้" to "เลือกชุดสีหรือผสมสีเอง 2–3 สี พร้อมเปลี่ยนฟอนต์เกมมิ่งหรืออัปโหลดไฟล์ .ttf/.otf จาก DaFont.com",
-            "ปรับแต่งฟองลอยและภาพพื้นหลังหน้าทดสอบ" to "เปลี่ยนขนาดและดีไซน์ฟองลอย 5 แบบ (+ อัปโหลดรูปเอง) และอัปโหลดรูปพื้นหลังทดสอบเองในหน้า Sandbox",
-            "คีย์บอร์ดในตัวมีแอนิเมชัน + เดาคำอัตโนมัติ" to "เพิ่มแอนิเมชันเด้งเมื่อกดปุ่ม ป๊อปอัปตัวอักษร และแถบแนะนำคำ/แก้คำผิดภาษาไทย-อังกฤษสไตล์ Gboard"
+            "ธีม PS5, Switch และ Xbox Cloud" to "เพิ่มธีม PS5 กับ Switch (สลับโหมดมืด/สว่างได้) เล่น Xbox Cloud ในแอป หรือเชื่อมต่อ PC ผ่าน Steam Link",
+            "กดค้างเพื่อเล็ง ปล่อยเพื่อยิง" to "กดปุ่มค้างไว้เพื่อเล็งแล้วปล่อยเพื่อยิงทันที เปิดใช้ได้ในการตั้งค่าของแต่ละปุ่ม",
+            "Workshop รวมทุกอย่าง & สร้างธีมแอปเอง" to "รวมธีมปุ่ม ธีมแอป และเลย์เอาต์ไว้ที่เดียว พร้อมตัวสร้างธีมแอปที่ปรับขนาดปุ่มลัดเมนูได้",
+            "หน้าร้านค้าของตกแต่งเต็มรูปแบบ" to "เลือกดูกรอบโปรไฟล์ ป้ายชื่อ แบนเนอร์ และสัญลักษณ์ได้ในแท็บร้านค้าโดยเฉพาะ",
+            "ระบบติดตามและกระดิ่งแจ้งเตือน" to "กดติดตามนักสร้างธีมที่ชอบ แล้วเปิดกระดิ่งดูแจ้งเตือนเวลาเขามีผลงานใหม่",
+            "ปักหมุดเกม รอคิว และแก้เสียงอัดหน้าจอ" to "ค้นหาเกมเพื่อปักหมุดพร้อมโลโก้ รอคิว GeForce NOW อัตโนมัติ บันทึก Instant Replay และอัดเสียงเกมได้แล้ว"
         )
 
         cloudSaveTitle = "สำรองคลาวด์ & ซิงก์ (CLOUD SAVE)"
@@ -1138,15 +1141,16 @@ object AppLocalization {
         menuOpenApp = "Abrir XenosPad"
 
         whatsNewBadge = "NOVEDADES"
-        whatsNewTitle = "Bienvenido a XenosPad"
-        whatsNewSubtitle = "Todo lo nuevo en esta actualización:"
-        whatsNewGotIt = "¡Genial, a Jugar!"
+        whatsNewTitle = "Novedades"
+        whatsNewSubtitle = "Esto es lo nuevo en esta versión:"
+        whatsNewGotIt = "Entendido"
         whatsNewItems = listOf(
-            "Traducción Completa de Toda la App" to "Filtros Freestyle, Galería, Calidad de Grabación, Actualizaciones, Panel y Ajustes completamente traducidos.",
-            "Actualizaciones Directas sin Desinstalar" to "Firma fija en GitHub Releases y verificación previa de APK para actualizar encima sin perder datos.",
-            "Mezclador de 2–3 Colores y Fuentes Propias" to "Elige temas o mezcla 2–3 colores, y usa fuentes predefinidas o sube tus .ttf/.otf de DaFont.com.",
-            "Burbuja Flotante y Fondo de Pruebas Propios" to "Personaliza tamaño, forma e icono de la burbuja y sube tu propia imagen de fondo en Pruebas.",
-            "Teclado Animado con Autocorrección" to "Animaciones al pulsar cada tecla, vista previa flotante y sugerencias de palabras estilo Gboard."
+            "PS5, Switch y Xbox Cloud" to "Prueba los temas de PS5 y Switch (claro/oscuro), juega Xbox Cloud o conéctate a tu PC con Steam Link.",
+            "Mantener para apuntar, soltar para disparar" to "Mantén un botón para apuntar y suéltalo para disparar al instante desde los ajustes del botón.",
+            "Workshop unificado y creador de temas" to "Temas de botones, temas de la app y diseños en un solo lugar, además de crear tu tema y redimensionar accesos.",
+            "Tienda de cosméticos completa" to "Explora Marcos, Etiquetas de nombre, Banners e Insignias en su propia pestaña de Tienda.",
+            "Seguidores y campana de avisos" to "Sigue a tus creadores favoritos y revisa la campana cuando suban nuevos temas o diseños.",
+            "Juegos fijados, colas y audio arreglado" to "Busca juegos para fijarlos, espera colas de GeForce NOW en segundo plano, guarda repeticiones y graba con audio del juego."
         )
 
         cloudSaveTitle = "GUARDADO Y SINCRONIZACIÓN EN LA NUBE"
@@ -1526,15 +1530,16 @@ object AppLocalization {
         menuOpenApp = "アプリを開く"
 
         whatsNewBadge = "新機能"
-        whatsNewTitle = "XenosPad へようこそ"
-        whatsNewSubtitle = "今回のアップデート内容："
-        whatsNewGotIt = "了解、プレイ開始！"
+        whatsNewTitle = "アップデート内容"
+        whatsNewSubtitle = "今回のバージョンで追加された機能："
+        whatsNewGotIt = "OK"
         whatsNewItems = listOf(
-            "全画面の完全多言語対応" to "フィルター、ギャラリー、録画画質、アップデート、設定など全画面が選択言語に切り替わります。",
-            "上書きアップデート対応＆署名チェック" to "GitHub Releases の署名鍵を固定化し、アンインストール不要で更新可能になりました。",
-            "2〜3色カラーミキサー＆カスタムフォント" to "自由な配色ミックスに加え、DaFont 等の .ttf/.otf フォントを適用できます。",
-            "カスタムバブル＆テスト背景画像" to "フローティングバブルの形・サイズ変更や、テスト画面の背景アップロードに対応しました。",
-            "キーボードアニメーション＆予測変換" to "キー押下ポップアップと Gboard 風の自動修正・単語予測バーを搭載しました。"
+            "PS5・Switch・Xbox Cloud 対応" to "PS5・Switch テーマ（ライト/ダーク切替付き）を追加。Xbox Cloud や Steam Link でもプレイできます。",
+            "長押しエイム・離して射撃" to "ボタンを押している間エイムし、離した瞬間に射撃できます。各ボタン設定からオンにできます。",
+            "統合ワークショップ＆アプリテーマ作成" to "ボタンテーマ・アプリテーマ・レイアウトを1か所に統合。メニューサイズ変更や独自テーマの投稿も可能です。",
+            "専用ショップ画面" to "フレーム、ネームタグ、バナー、バッジを専用のショップタブで探せます。",
+            "フォロー＆ベル通知" to "お気に入りのクリエイターをフォローして、新作が投稿されたらベルから確認できます。",
+            "ピン留め・待機列・録音修正" to "ゲーム名検索でピン留め、GeForce NOW の自動待機、インスタントリプレイ、録画時のゲーム音声を修正しました。"
         )
 
         cloudSaveTitle = "クラウド保存＆同期"
@@ -1914,15 +1919,16 @@ object AppLocalization {
         menuOpenApp = "打开应用"
 
         whatsNewBadge = "更新内容"
-        whatsNewTitle = "欢迎使用 XenosPad"
-        whatsNewSubtitle = "本版本全新升级内容："
-        whatsNewGotIt = "太棒了，开始游戏！"
+        whatsNewTitle = "本次更新"
+        whatsNewSubtitle = "这个版本新增了这些内容："
+        whatsNewGotIt = "知道了"
         whatsNewItems = listOf(
-            "全应用完整多语言翻译" to "滤镜、媒体库、录屏画质、应用更新、控制台与设置界面全面适配所选语言。",
-            "真正无损覆盖升级 APK" to "固定 GitHub Releases 签名并新增安装前签名校验，以后更新无需卸载旧版。",
-            "2–3色主题混色器与自定义字体" to "支持多套电竞主题、2–3色自由调色以及上传 DaFont 等 .ttf/.otf 字体。",
-            "自定义悬浮球与测试背景图" to "支持 5 种悬浮球外观、大小调节、自定义图标以及沙盒自定义背景图。",
-            "虚拟键盘按键动画与智能联想" to "新增按键缩放弹窗动画以及 Gboard 风格中英泰联想词与自动纠错栏。"
+            "PS5、Switch 主题与 Xbox Cloud" to "新增 PS5 和 Switch 主题（支持深浅切换），并支持 Xbox Cloud 云游戏和 Steam Link 串流。",
+            "按住瞄准、松手开火" to "按住按键即可瞄准，松开立刻自动开火，在任意按键设置中就能开启。",
+            "全新创意工坊与主题制作器" to "按键主题、应用主题和按键布局整合到一起，还能自定义菜单大小并上传自己的应用主题。",
+            "独立外观商店" to "在全新商店页面中自由浏览头像框、名称标签、主页横幅和徽章。",
+            "关注与铃铛通知" to "关注喜欢的创作者，他们发布新主题、布局或动态时会在铃铛收件箱提醒你。",
+            "置顶游戏、后台排队与录音修复" to "支持搜索游戏置顶、GeForce NOW 后台自动排队、即时回放，并修复了录屏没有游戏声音的问题。"
         )
 
         cloudSaveTitle = "云端同步与备份 (CLOUD SAVE)"

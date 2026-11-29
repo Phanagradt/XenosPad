@@ -87,6 +87,9 @@ import com.example.model.GfnRegionPreset
 import com.example.model.PinnedGame
 import com.example.model.WebStreamQualityConfig
 import com.example.ui.SystemReadiness
+import com.example.ui.components.PinnedGameBannerArt
+import com.example.ui.components.PinnedGameEditorDialog
+import com.example.ui.components.PinnedGameLogoArt
 import com.example.ui.components.Ps5AccentBlue
 import com.example.ui.components.Ps5CanvasBg
 import com.example.ui.components.Ps5DeepBlueBg
@@ -109,6 +112,7 @@ private data class Ps5AppTile(
     val bgTop: Color,
     val bgGlow: Color,
     val useHeroArtwork: Boolean = false,
+    val pinnedGame: PinnedGame? = null,
     val onLaunch: () -> Unit
 )
 
@@ -173,6 +177,7 @@ fun PlayStationHomeScreen(
 ) {
     var selectedIndex by remember { mutableIntStateOf(1) } // Default focused on "Explore / GeForce NOW" just like screenshot!
     var showPinGameDialog by remember { mutableStateOf(false) }
+    var editingPinnedGame by remember { mutableStateOf<PinnedGame?>(null) }
 
     val appTiles = remember(
         webPlayerConfig.regionPreset,
@@ -274,15 +279,16 @@ fun PlayStationHomeScreen(
                     Ps5AppTile(
                         id = "ps5_pinned_${pinned.id}",
                         shortLabel = pinned.title,
-                        kicker = "Pinned Game | Region ${pinned.regionPreset.shortCode}",
+                        kicker = "${pinned.platform.displayName} | Region ${pinned.regionPreset.shortCode}",
                         headline = pinned.title,
-                        description = linkedProfile?.let { "Launches in GeForce NOW with layout: $it" }
-                            ?: "One-tap GeForce NOW launch with custom touch overlay.",
+                        description = linkedProfile?.let { "Launches on ${pinned.platform.displayName} with layout: $it" }
+                            ?: "One-tap ${pinned.platform.displayName} launch with custom touch overlay.",
                         ctaLabel = "Play",
                         icon = Icons.Default.SportsEsports,
                         tileGradient = pal.first,
                         bgTop = pal.second,
                         bgGlow = pal.third,
+                        pinnedGame = pinned,
                         onLaunch = { onLaunchPinnedGame(pinned) }
                     )
                 )
@@ -490,7 +496,13 @@ fun PlayStationHomeScreen(
     ) {
         // Full-bleed PS5 4K-style atmospheric dynamic background
         Box(modifier = Modifier.fillMaxSize()) {
-            if (focusedTile.useHeroArtwork) {
+            if (focusedTile.pinnedGame != null && focusedTile.pinnedGame.resolvedBannerModel() != null) {
+                PinnedGameBannerArt(
+                    game = focusedTile.pinnedGame,
+                    alpha = 0.56f,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (focusedTile.useHeroArtwork) {
                 Image(
                     painter = painterResource(id = R.drawable.img_hero_cockpit),
                     contentDescription = null,
@@ -658,6 +670,26 @@ fun PlayStationHomeScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+
+                        focusedTile.pinnedGame?.let { pinnedTarget ->
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x55FFFFFF))
+                                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                                    .clickable { editingPinnedGame = pinnedTarget }
+                                    .testTag("ps5_edit_pinned_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit pinned game artwork",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -770,15 +802,32 @@ fun PlayStationHomeScreen(
     }
 
     if (showPinGameDialog) {
-        Ps5PinGameDialog(
+        PinnedGameEditorDialog(
+            existing = null,
             profiles = allProfiles,
-            defaultProfileId = activeProfile?.id ?: allProfiles.firstOrNull()?.id.orEmpty(),
+            filterState = filterState,
             defaultRegion = webPlayerConfig.regionPreset,
             onDismiss = { showPinGameDialog = false },
             onSave = { pinned ->
                 onSavePinnedGame(pinned)
                 showPinGameDialog = false
-            }
+            },
+            onDelete = null
+        )
+    }
+
+    editingPinnedGame?.let { target ->
+        PinnedGameEditorDialog(
+            existing = target,
+            profiles = allProfiles,
+            filterState = filterState,
+            defaultRegion = webPlayerConfig.regionPreset,
+            onDismiss = { editingPinnedGame = null },
+            onSave = { updated ->
+                onSavePinnedGame(updated)
+                editingPinnedGame = null
+            },
+            onDelete = null
         )
     }
 }
@@ -819,21 +868,31 @@ private fun Ps5TopIconTile(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            if (tile.useHeroArtwork && !focused) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_cockpit),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.55f,
+            val hasPinnedLogo = tile.pinnedGame?.resolvedLogoModel() != null
+            if (tile.pinnedGame != null && hasPinnedLogo) {
+                PinnedGameLogoArt(
+                    game = tile.pinnedGame,
+                    fallbackIcon = tile.icon,
+                    logoPadding = if (focused) 8.dp else 5.dp,
                     modifier = Modifier.fillMaxSize()
                 )
+            } else {
+                if (tile.useHeroArtwork && !focused) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_hero_cockpit),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.55f,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Icon(
+                    imageVector = tile.icon,
+                    contentDescription = tile.shortLabel,
+                    tint = Color.White,
+                    modifier = Modifier.size(if (focused) 32.dp else 24.dp)
+                )
             }
-            Icon(
-                imageVector = tile.icon,
-                contentDescription = tile.shortLabel,
-                tint = Color.White,
-                modifier = Modifier.size(if (focused) 32.dp else 24.dp)
-            )
         }
         if (focused) {
             Text(

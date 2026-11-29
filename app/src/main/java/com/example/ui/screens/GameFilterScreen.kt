@@ -88,7 +88,10 @@ import com.example.model.LocalNexusStrings
 import com.example.ui.components.CrosshairOverlayCanvas
 import com.example.ui.components.CrosshairPanelContent
 import com.example.ui.components.GeForceFilterPanelContent
+import com.example.ui.components.PlatformFeatureHeader
+import com.example.ui.components.PlatformSegmentedTabs
 import com.example.ui.components.StickerOverlayCanvas
+import com.example.ui.components.rememberPlatformFeaturePalette
 import com.example.ui.theme.GeForceLime
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MacroCoral
@@ -172,8 +175,12 @@ fun GameFilterScreen(
         }
     }
 
+    val palette = rememberPlatformFeaturePalette()
+
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.pageBrush),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -186,91 +193,46 @@ fun GameFilterScreen(
             // Header + Segmented Switcher (Game Filter vs Crosshair)
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val primary = MaterialTheme.colorScheme.primary
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (selectedSection == 0) strings.visualsGameFilterTab else strings.crosshairTitle,
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Text(
-                                text = if (selectedSection == 0) {
-                                    strings.visualsFilterSubtitle
-                                } else {
-                                    strings.visualsCrosshairSubtitle
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Button(
-                            onClick = onToggleOverlay,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isOverlayRunning) MacroCoral else primary,
-                                contentColor = if (isOverlayRunning) Color.White else MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("filters_overlay_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isOverlayRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (isOverlayRunning) strings.commonStop else strings.commonOverlay)
-                        }
-                    }
-
-                    // Mode Switcher
-                    val primary = MaterialTheme.colorScheme.primary
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            Triple(0, strings.visualsGameFilterTab, Icons.Default.Tune),
-                            Triple(1, strings.visualsCrosshairTab, Icons.Default.CenterFocusStrong)
-                        ).forEach { (idx, label, icon) ->
-                            val selected = selectedSection == idx
-                            Row(
+                    PlatformFeatureHeader(
+                        title = if (selectedSection == 0) strings.visualsGameFilterTab else strings.crosshairTitle,
+                        subtitle = if (selectedSection == 0) {
+                            strings.visualsFilterSubtitle
+                        } else {
+                            strings.visualsCrosshairSubtitle
+                        },
+                        icon = if (selectedSection == 0) Icons.Default.Tune else Icons.Default.CenterFocusStrong,
+                        trailing = {
+                            Button(
+                                onClick = onToggleOverlay,
+                                shape = palette.pillShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isOverlayRunning) MacroCoral else palette.accent,
+                                    contentColor = if (isOverlayRunning) Color.White else palette.onAccent
+                                ),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (selected) primary else Color.Transparent)
-                                    .clickable { selectedSection = idx }
-                                    .testTag("visuals_section_tab_$idx")
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
+                                    .height(44.dp)
+                                    .testTag("filters_overlay_toggle_button")
                             ) {
                                 Icon(
-                                    imageVector = icon,
+                                    imageVector = if (isOverlayRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
                                     contentDescription = null,
-                                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = label,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isOverlayRunning) strings.commonStop else strings.commonOverlay)
                             }
                         }
-                    }
+                    )
+
+                    PlatformSegmentedTabs(
+                        tabs = listOf(
+                            strings.visualsGameFilterTab to Icons.Default.Tune,
+                            strings.visualsCrosshairTab to Icons.Default.CenterFocusStrong
+                        ),
+                        selectedIndex = selectedSection,
+                        onSelect = { selectedSection = it },
+                        testTagPrefix = "visuals_section_tab"
+                    )
                 }
             }
 

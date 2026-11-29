@@ -87,6 +87,8 @@ import com.example.ui.components.EpicCanvasBg
 import com.example.ui.components.EpicMutedText
 import com.example.ui.components.EpicOnlineGreen
 import com.example.ui.components.EpicSocialPanelCard
+import com.example.ui.components.PinnedGameBannerArt
+import com.example.ui.components.PinnedGameEditorDialog
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.update.UpdateUiState
 import com.example.util.ButtonImageCodec
@@ -101,6 +103,7 @@ private data class EpicQuickTileData(
     val accent: Color,
     val icon: ImageVector,
     val useHeroArtwork: Boolean = false,
+    val pinnedGame: PinnedGame? = null,
     val onClick: () -> Unit
 )
 
@@ -175,6 +178,7 @@ fun EpicGamesHomeScreen(
     modifier: Modifier = Modifier
 ) {
     var showPinGameDialog by remember { mutableStateOf(false) }
+    var editingPinnedGame by remember { mutableStateOf<PinnedGame?>(null) }
 
     val quickLaunchTiles = remember(
         webPlayerConfig.regionPreset,
@@ -230,11 +234,12 @@ fun EpicGamesHomeScreen(
                     EpicQuickTileData(
                         id = "epic_ql_pin_${pin.id}",
                         title = pin.title.uppercase(),
-                        subtitle = "GFN • ${pin.regionPreset.shortCode}",
-                        badge = "PINNED",
+                        subtitle = "${pin.platform.shortLabel} • ${pin.regionPreset.shortCode}",
+                        badge = pin.platform.shortLabel.uppercase(),
                         gradient = EPIC_QUICK_GRADIENTS[idx % EPIC_QUICK_GRADIENTS.size],
                         accent = EPIC_QUICK_ACCENTS[idx % EPIC_QUICK_ACCENTS.size],
                         icon = Icons.Default.SportsEsports,
+                        pinnedGame = pin,
                         onClick = { onLaunchPinnedGame(pin) }
                     )
                 )
@@ -478,7 +483,10 @@ fun EpicGamesHomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(quickLaunchTiles, key = { it.id }) { tile ->
-                                EpicQuickLaunchTile(tile = tile)
+                                EpicQuickLaunchTile(
+                                    tile = tile,
+                                    onEditPinned = { editingPinnedGame = it }
+                                )
                             }
                             item(key = "epic_ql_add_pin") {
                                 Box(
@@ -592,26 +600,41 @@ fun EpicGamesHomeScreen(
     }
 
     if (showPinGameDialog) {
-        EpicQuickPinGameDialog(
+        PinnedGameEditorDialog(
+            existing = null,
+            profiles = allProfiles,
+            filterState = filterState,
             defaultRegion = webPlayerConfig.regionPreset,
             onDismiss = { showPinGameDialog = false },
-            onSave = { title, region ->
-                onSavePinnedGame(
-                    PinnedGame(
-                        id = UUID.randomUUID().toString(),
-                        title = title.trim(),
-                        regionPreset = region,
-                        profileId = activeProfile?.id ?: allProfiles.firstOrNull()?.id.orEmpty()
-                    )
-                )
+            onSave = { pinned ->
+                onSavePinnedGame(pinned)
                 showPinGameDialog = false
-            }
+            },
+            onDelete = null
+        )
+    }
+
+    editingPinnedGame?.let { target ->
+        PinnedGameEditorDialog(
+            existing = target,
+            profiles = allProfiles,
+            filterState = filterState,
+            defaultRegion = webPlayerConfig.regionPreset,
+            onDismiss = { editingPinnedGame = null },
+            onSave = { updated ->
+                onSavePinnedGame(updated)
+                editingPinnedGame = null
+            },
+            onDelete = null
         )
     }
 }
 
 @Composable
-private fun EpicQuickLaunchTile(tile: EpicQuickTileData) {
+private fun EpicQuickLaunchTile(
+    tile: EpicQuickTileData,
+    onEditPinned: (PinnedGame) -> Unit = {}
+) {
     Box(
         modifier = Modifier
             .width(166.dp)
@@ -622,7 +645,13 @@ private fun EpicQuickLaunchTile(tile: EpicQuickTileData) {
             .clickable(onClick = tile.onClick)
             .testTag(tile.id)
     ) {
-        if (tile.useHeroArtwork) {
+        if (tile.pinnedGame != null && tile.pinnedGame.resolvedBannerModel() != null) {
+            PinnedGameBannerArt(
+                game = tile.pinnedGame,
+                showBottomScrim = true,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (tile.useHeroArtwork) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_cockpit),
                 contentDescription = tile.title,
@@ -675,12 +704,31 @@ private fun EpicQuickLaunchTile(tile: EpicQuickTileData) {
                 } else {
                     Spacer(Modifier.width(1.dp))
                 }
-                Icon(
-                    imageVector = tile.icon,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(16.dp)
-                )
+                if (tile.pinnedGame != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xAA0D0D10))
+                            .clickable { onEditPinned(tile.pinnedGame) }
+                            .testTag("epic_edit_pinned_${tile.pinnedGame.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit pinned game",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = tile.icon,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {

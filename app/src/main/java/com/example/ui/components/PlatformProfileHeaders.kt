@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
@@ -65,93 +67,179 @@ fun PlatformAdaptiveProfileHeader(
     isPrimaryAdmin: Boolean,
     onEditProfileClick: () -> Unit,
     onOpenShopClick: () -> Unit,
-    onOpenAdminPanelClick: () -> Unit
+    onOpenAdminPanelClick: () -> Unit,
+    equippedBanner: CosmeticItem? = null,
+    isFollowing: Boolean = false,
+    onToggleFollow: (() -> Unit)? = null
 ) {
-    when (platformTheme) {
-        AppPlatformTheme.STEAM_DECK -> SteamProfileHeaderCard(
-            profile = profile,
-            equippedFrame = equippedFrame,
-            equippedNameTag = equippedNameTag,
-            equippedVerificationIcon = equippedVerificationIcon,
-            clipsCount = clipsCount,
-            themesCount = themesCount,
-            postsCount = postsCount,
-            isOwnProfile = isOwnProfile,
-            isPrimaryAdmin = isPrimaryAdmin,
-            onEditProfileClick = onEditProfileClick,
-            onOpenShopClick = onOpenShopClick,
-            onOpenAdminPanelClick = onOpenAdminPanelClick
-        )
-        AppPlatformTheme.EPIC_GAMES -> EpicProfileHeaderCard(
-            profile = profile,
-            equippedFrame = equippedFrame,
-            equippedNameTag = equippedNameTag,
-            equippedVerificationIcon = equippedVerificationIcon,
-            clipsCount = clipsCount,
-            themesCount = themesCount,
-            postsCount = postsCount,
-            isOwnProfile = isOwnProfile,
-            isPrimaryAdmin = isPrimaryAdmin,
-            onEditProfileClick = onEditProfileClick,
-            onOpenShopClick = onOpenShopClick,
-            onOpenAdminPanelClick = onOpenAdminPanelClick
-        )
-        AppPlatformTheme.XBOX -> XboxProfileHeaderCard(
-            profile = profile,
-            equippedFrame = equippedFrame,
-            equippedNameTag = equippedNameTag,
-            equippedVerificationIcon = equippedVerificationIcon,
-            clipsCount = clipsCount,
-            themesCount = themesCount,
-            postsCount = postsCount,
-            isOwnProfile = isOwnProfile,
-            isPrimaryAdmin = isPrimaryAdmin,
-            onEditProfileClick = onEditProfileClick,
-            onOpenShopClick = onOpenShopClick,
-            onOpenAdminPanelClick = onOpenAdminPanelClick
-        )
-        AppPlatformTheme.NINTENDO_SWITCH -> SwitchProfileHeaderCard(
-            profile = profile,
-            equippedFrame = equippedFrame,
-            equippedNameTag = equippedNameTag,
-            equippedVerificationIcon = equippedVerificationIcon,
-            clipsCount = clipsCount,
-            themesCount = themesCount,
-            postsCount = postsCount,
-            isOwnProfile = isOwnProfile,
-            isPrimaryAdmin = isPrimaryAdmin,
-            onEditProfileClick = onEditProfileClick,
-            onOpenShopClick = onOpenShopClick,
-            onOpenAdminPanelClick = onOpenAdminPanelClick
-        )
-        AppPlatformTheme.PLAYSTATION -> PlayStationProfileHeaderCard(
-            profile = profile,
-            equippedFrame = equippedFrame,
-            equippedNameTag = equippedNameTag,
-            equippedVerificationIcon = equippedVerificationIcon,
-            clipsCount = clipsCount,
-            themesCount = themesCount,
-            postsCount = postsCount,
-            isOwnProfile = isOwnProfile,
-            isPrimaryAdmin = isPrimaryAdmin,
-            onEditProfileClick = onEditProfileClick,
-            onOpenShopClick = onOpenShopClick,
-            onOpenAdminPanelClick = onOpenAdminPanelClick
-        )
-        AppPlatformTheme.XENOS_DEFAULT -> XenosDefaultProfileHeaderCard(
-            profile = profile,
-            equippedFrame = equippedFrame,
-            equippedNameTag = equippedNameTag,
-            equippedVerificationIcon = equippedVerificationIcon,
-            clipsCount = clipsCount,
-            themesCount = themesCount,
-            postsCount = postsCount,
-            isOwnProfile = isOwnProfile,
-            isPrimaryAdmin = isPrimaryAdmin,
-            onEditProfileClick = onEditProfileClick,
-            onOpenShopClick = onOpenShopClick,
-            onOpenAdminPanelClick = onOpenAdminPanelClick
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (equippedBanner != null) {
+            ProfileBannerSurface(
+                bannerItem = equippedBanner,
+                height = 92.dp,
+                cornerRadius = 14.dp
+            )
+        }
+
+        when (platformTheme) {
+            AppPlatformTheme.STEAM_DECK -> SteamProfileHeaderCard(
+                profile = profile,
+                equippedFrame = equippedFrame,
+                equippedNameTag = equippedNameTag,
+                equippedVerificationIcon = equippedVerificationIcon,
+                clipsCount = clipsCount,
+                themesCount = themesCount,
+                postsCount = postsCount,
+                isOwnProfile = isOwnProfile,
+                isPrimaryAdmin = isPrimaryAdmin,
+                onEditProfileClick = onEditProfileClick,
+                onOpenShopClick = onOpenShopClick,
+                onOpenAdminPanelClick = onOpenAdminPanelClick
+            )
+            AppPlatformTheme.EPIC_GAMES -> EpicProfileHeaderCard(
+                profile = profile,
+                equippedFrame = equippedFrame,
+                equippedNameTag = equippedNameTag,
+                equippedVerificationIcon = equippedVerificationIcon,
+                clipsCount = clipsCount,
+                themesCount = themesCount,
+                postsCount = postsCount,
+                isOwnProfile = isOwnProfile,
+                isPrimaryAdmin = isPrimaryAdmin,
+                onEditProfileClick = onEditProfileClick,
+                onOpenShopClick = onOpenShopClick,
+                onOpenAdminPanelClick = onOpenAdminPanelClick
+            )
+            AppPlatformTheme.XBOX -> XboxProfileHeaderCard(
+                profile = profile,
+                equippedFrame = equippedFrame,
+                equippedNameTag = equippedNameTag,
+                equippedVerificationIcon = equippedVerificationIcon,
+                clipsCount = clipsCount,
+                themesCount = themesCount,
+                postsCount = postsCount,
+                isOwnProfile = isOwnProfile,
+                isPrimaryAdmin = isPrimaryAdmin,
+                onEditProfileClick = onEditProfileClick,
+                onOpenShopClick = onOpenShopClick,
+                onOpenAdminPanelClick = onOpenAdminPanelClick
+            )
+            AppPlatformTheme.NINTENDO_SWITCH -> SwitchProfileHeaderCard(
+                profile = profile,
+                equippedFrame = equippedFrame,
+                equippedNameTag = equippedNameTag,
+                equippedVerificationIcon = equippedVerificationIcon,
+                clipsCount = clipsCount,
+                themesCount = themesCount,
+                postsCount = postsCount,
+                isOwnProfile = isOwnProfile,
+                isPrimaryAdmin = isPrimaryAdmin,
+                onEditProfileClick = onEditProfileClick,
+                onOpenShopClick = onOpenShopClick,
+                onOpenAdminPanelClick = onOpenAdminPanelClick
+            )
+            AppPlatformTheme.PLAYSTATION -> PlayStationProfileHeaderCard(
+                profile = profile,
+                equippedFrame = equippedFrame,
+                equippedNameTag = equippedNameTag,
+                equippedVerificationIcon = equippedVerificationIcon,
+                clipsCount = clipsCount,
+                themesCount = themesCount,
+                postsCount = postsCount,
+                isOwnProfile = isOwnProfile,
+                isPrimaryAdmin = isPrimaryAdmin,
+                onEditProfileClick = onEditProfileClick,
+                onOpenShopClick = onOpenShopClick,
+                onOpenAdminPanelClick = onOpenAdminPanelClick
+            )
+            AppPlatformTheme.XENOS_DEFAULT -> XenosDefaultProfileHeaderCard(
+                profile = profile,
+                equippedFrame = equippedFrame,
+                equippedNameTag = equippedNameTag,
+                equippedVerificationIcon = equippedVerificationIcon,
+                clipsCount = clipsCount,
+                themesCount = themesCount,
+                postsCount = postsCount,
+                isOwnProfile = isOwnProfile,
+                isPrimaryAdmin = isPrimaryAdmin,
+                onEditProfileClick = onEditProfileClick,
+                onOpenShopClick = onOpenShopClick,
+                onOpenAdminPanelClick = onOpenAdminPanelClick
+            )
+        }
+
+        // Followers / Following & Follow Creator Bar
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                .testTag("profile_social_follow_bar")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PlatformMetricCell(
+                        value = "${profile?.followersCount ?: 0}",
+                        label = "Followers",
+                        valueColor = MaterialTheme.colorScheme.primary
+                    )
+                    PlatformMetricCell(
+                        value = "${profile?.followingCount ?: 0}",
+                        label = "Following",
+                        valueColor = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                if (!isOwnProfile && onToggleFollow != null) {
+                    if (isFollowing) {
+                        OutlinedButton(
+                            onClick = onToggleFollow,
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier
+                                .height(42.dp)
+                                .testTag("profile_follow_toggle_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsActive,
+                                contentDescription = null,
+                                tint = GeForceLime,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Following", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = GeForceLime)
+                        }
+                    } else {
+                        Button(
+                            onClick = onToggleFollow,
+                            colors = ButtonDefaults.buttonColors(containerColor = GeForceLime),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier
+                                .height(42.dp)
+                                .testTag("profile_follow_toggle_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Follow", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = Color.Black)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -87,6 +87,9 @@ import com.example.model.GfnRegionPreset
 import com.example.model.PinnedGame
 import com.example.model.WebStreamQualityConfig
 import com.example.ui.SystemReadiness
+import com.example.ui.components.PinnedGameBannerArt
+import com.example.ui.components.PinnedGameEditorDialog
+import com.example.ui.components.PinnedGameLogoArt
 import com.example.ui.components.XboxBrandGreen
 import com.example.ui.components.XboxCanvasBg
 import com.example.ui.components.XboxFocusGreen
@@ -107,6 +110,7 @@ private data class XboxHomeTile(
     val cardGradient: List<Color>,
     val icon: ImageVector,
     val useHeroArtwork: Boolean = false,
+    val pinnedGame: PinnedGame? = null,
     val onLaunch: () -> Unit
 )
 
@@ -163,6 +167,7 @@ fun XboxHomeScreen(
 ) {
     var selectedIndex by remember { mutableIntStateOf(0) }
     var showPinGameDialog by remember { mutableStateOf(false) }
+    var editingPinnedGame by remember { mutableStateOf<PinnedGame?>(null) }
 
     val homeTiles = remember(
         webPlayerConfig.regionPreset,
@@ -241,12 +246,13 @@ fun XboxHomeScreen(
                     XboxHomeTile(
                         id = "xbox_pinned_${pinned.id}",
                         title = pinned.title,
-                        subtitle = linkedName?.let { "Pinned · $it" } ?: "Pinned GeForce NOW game",
-                        badge = "PINNED",
+                        subtitle = linkedName?.let { "${pinned.platform.shortLabel} · $it" } ?: "Pinned on ${pinned.platform.displayName}",
+                        badge = pinned.platform.shortLabel.uppercase(),
                         backdropTop = palette.first,
                         backdropGlow = palette.second,
                         cardGradient = palette.third,
                         icon = Icons.Default.SportsEsports,
+                        pinnedGame = pinned,
                         onLaunch = { onLaunchPinnedGame(pinned) }
                     )
                 )
@@ -360,7 +366,15 @@ fun XboxHomeScreen(
     ) {
         // Full-bleed Xbox Series X|S dynamic ambient background (shifts smoothly per focused tile)
         Box(modifier = Modifier.fillMaxSize()) {
-            if (focusedTile.useHeroArtwork) {
+            if (focusedTile.pinnedGame != null && focusedTile.pinnedGame.resolvedBannerModel() != null) {
+                PinnedGameBannerArt(
+                    game = focusedTile.pinnedGame,
+                    alpha = 0.56f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                )
+            } else if (focusedTile.useHeroArtwork) {
                 Image(
                     painter = painterResource(id = R.drawable.img_hero_cockpit),
                     contentDescription = null,
@@ -490,6 +504,35 @@ fun XboxHomeScreen(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
                                     )
+                                }
+                            }
+                            focusedTile.pinnedGame?.let { pinnedTarget ->
+                                Surface(
+                                    color = Color(0x88161B20),
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier
+                                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(4.dp))
+                                        .clickable { editingPinnedGame = pinnedTarget }
+                                        .testTag("xbox_edit_pinned_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Edit game artwork",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Edit",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -856,15 +899,32 @@ fun XboxHomeScreen(
     }
 
     if (showPinGameDialog) {
-        XboxPinGameDialog(
+        PinnedGameEditorDialog(
+            existing = null,
             profiles = allProfiles,
-            defaultProfileId = activeProfile?.id ?: allProfiles.firstOrNull()?.id.orEmpty(),
+            filterState = filterState,
             defaultRegion = webPlayerConfig.regionPreset,
             onDismiss = { showPinGameDialog = false },
             onSave = { pinned ->
                 onSavePinnedGame(pinned)
                 showPinGameDialog = false
-            }
+            },
+            onDelete = null
+        )
+    }
+
+    editingPinnedGame?.let { target ->
+        PinnedGameEditorDialog(
+            existing = target,
+            profiles = allProfiles,
+            filterState = filterState,
+            defaultRegion = webPlayerConfig.regionPreset,
+            onDismiss = { editingPinnedGame = null },
+            onSave = { updated ->
+                onSavePinnedGame(updated)
+                editingPinnedGame = null
+            },
+            onDelete = null
         )
     }
 }
@@ -899,7 +959,15 @@ private fun XboxDashboardSquareTile(
             .clickable(onClick = onClick)
             .testTag("xbox_tile_${tile.id}")
     ) {
-        if (tile.useHeroArtwork) {
+        val hasPinnedLogo = tile.pinnedGame?.resolvedLogoModel() != null
+        if (tile.pinnedGame != null && hasPinnedLogo) {
+            PinnedGameLogoArt(
+                game = tile.pinnedGame,
+                fallbackIcon = tile.icon,
+                logoPadding = if (focused) 12.dp else 8.dp,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (tile.useHeroArtwork) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_cockpit),
                 contentDescription = null,
@@ -917,7 +985,7 @@ private fun XboxDashboardSquareTile(
                     Brush.verticalGradient(
                         listOf(
                             Color.Transparent,
-                            Color(0x55000000),
+                            Color(if (hasPinnedLogo) 0x22000000 else 0x55000000),
                             Color(0xCC0A0D10)
                         )
                     )
@@ -943,15 +1011,17 @@ private fun XboxDashboardSquareTile(
             }
         }
 
-        Icon(
-            imageVector = tile.icon,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = if (focused) 0.95f else 0.85f),
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(bottom = if (focused) 18.dp else 8.dp)
-                .size(if (focused) 40.dp else 30.dp)
-        )
+        if (!hasPinnedLogo) {
+            Icon(
+                imageVector = tile.icon,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = if (focused) 0.95f else 0.85f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = if (focused) 18.dp else 8.dp)
+                    .size(if (focused) 40.dp else 30.dp)
+            )
+        }
 
         // Signature Xbox dark translucent title bar at the bottom of the focused tile
         Box(

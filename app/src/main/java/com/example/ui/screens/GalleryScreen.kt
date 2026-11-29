@@ -94,7 +94,9 @@ import com.example.model.RecordingFps
 import com.example.model.RecordingResolution
 import com.example.model.ReplayBufferPreset
 import com.example.service.ScreenCaptureService
+import com.example.ui.components.PlatformFeatureHeader
 import com.example.ui.components.SmoothSlider
+import com.example.ui.components.rememberPlatformFeaturePalette
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MacroCoral
 import com.example.ui.theme.TacticalCyan
@@ -162,44 +164,40 @@ fun GalleryScreen(
         }
     }
 
+    val palette = rememberPlatformFeaturePalette()
+
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(palette.pageBrush)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.galleryTitle,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = strings.gallerySubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        PlatformFeatureHeader(
+            title = strings.galleryTitle,
+            subtitle = strings.gallerySubtitle,
+            icon = Icons.Default.PhotoLibrary,
+            trailing = {
+                IconButton(
+                    onClick = { CaptureBridge.refreshGallery(context) },
+                    modifier = Modifier.testTag("gallery_refresh_button")
+                ) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = strings.commonReset,
+                        tint = palette.accent
+                    )
+                }
             }
-            IconButton(
-                onClick = { CaptureBridge.refreshGallery(context) },
-                modifier = Modifier.testTag("gallery_refresh_button")
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = strings.commonReset)
-            }
-        }
+        )
 
         // GeForce ShadowPlay-style capture deck
         Card(
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            shape = palette.cardShape,
+            colors = CardDefaults.cardColors(containerColor = palette.cardBackground),
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
+                .border(1.dp, palette.cardBorder, palette.cardShape)
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),

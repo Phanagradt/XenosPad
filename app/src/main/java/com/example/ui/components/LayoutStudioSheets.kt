@@ -62,7 +62,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.view.KeyEvent
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.GpsFixed
+import com.example.input.InputBridge
 import com.example.model.AxisPair
 import com.example.model.BindingDomain
 import com.example.model.ButtonThemePreset
@@ -1076,14 +1079,168 @@ fun ControlInspectorSheetContent(
             item {
                 Text("Trigger Mode", style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TriggerBehavior.entries.forEach { behavior ->
-                        FilterChip(
-                            selected = control.behavior == behavior,
-                            onClick = { onChange(control.copy(behavior = behavior)) },
-                            label = { Text(behavior.displayName) },
-                            modifier = Modifier.weight(1f)
+                val triggerRows = TriggerBehavior.entries.chunked(2)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    triggerRows.forEach { rowBehaviors ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowBehaviors.forEach { behavior ->
+                                FilterChip(
+                                    selected = control.behavior == behavior,
+                                    onClick = {
+                                        val updated = if (behavior == TriggerBehavior.HOLD_AIM_RELEASE_FIRE && control.releaseBinding == null) {
+                                            control.copy(
+                                                behavior = behavior,
+                                                releaseBinding = InputBridge.defaultReleaseFireBindingFor(control.binding)
+                                            )
+                                        } else {
+                                            control.copy(behavior = behavior)
+                                        }
+                                        onChange(updated)
+                                    },
+                                    label = { Text(behavior.displayName, maxLines = 1) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("inspector_trigger_${behavior.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+                if (control.behavior == TriggerBehavior.HOLD_AIM_RELEASE_FIRE) {
+                    val effectiveFire = control.releaseBinding ?: InputBridge.defaultReleaseFireBindingFor(control.binding)
+                    val quickFireOptions = remember {
+                        listOf(
+                            InputBinding(
+                                id = "mouse_left",
+                                domain = BindingDomain.MOUSE,
+                                primaryKeyCode = KeyEvent.KEYCODE_BUTTON_1,
+                                codeLabel = "LMB",
+                                commandTitle = "Left Click (Fire)"
+                            ),
+                            InputBinding(
+                                id = "btn_rt",
+                                domain = BindingDomain.CONTROLLER,
+                                primaryKeyCode = KeyEvent.KEYCODE_BUTTON_R2,
+                                codeLabel = "RT",
+                                commandTitle = "Right Trigger (Fire)"
+                            ),
+                            InputBinding(
+                                id = "key_space",
+                                domain = BindingDomain.KEYBOARD,
+                                primaryKeyCode = KeyEvent.KEYCODE_SPACE,
+                                codeLabel = "SPACE",
+                                commandTitle = "Space Key"
+                            ),
+                            InputBinding(
+                                id = "key_e",
+                                domain = BindingDomain.KEYBOARD,
+                                primaryKeyCode = KeyEvent.KEYCODE_E,
+                                codeLabel = "E",
+                                commandTitle = "E Key"
+                            ),
+                            InputBinding(
+                                id = "key_f",
+                                domain = BindingDomain.KEYBOARD,
+                                primaryKeyCode = KeyEvent.KEYCODE_F,
+                                codeLabel = "F",
+                                commandTitle = "F Key"
+                            )
                         )
+                    }
+                    var pulseDraft by remember(control.id) { mutableFloatStateOf(control.releasePulseMs.toFloat()) }
+                    var pulseDragging by remember(control.id) { mutableStateOf(false) }
+                    LaunchedEffect(control.releasePulseMs, pulseDragging) {
+                        if (!pulseDragging) pulseDraft = control.releasePulseMs.toFloat()
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.2.dp, GeForceLime.copy(alpha = 0.65f), MaterialTheme.shapes.medium)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.GpsFixed,
+                                    contentDescription = null,
+                                    tint = GeForceLime,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Hold-to-Aim / Release-to-Fire",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = GeForceLime
+                                )
+                            }
+                            Text(
+                                text = "Holding presses ${control.binding.codeLabel} (Aim). Lifting your finger fires ${effectiveFire.codeLabel} while aimed, then releases both.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Release Fire Action",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(quickFireOptions, key = { it.id }) { option ->
+                                    FilterChip(
+                                        selected = effectiveFire.id == option.id,
+                                        onClick = { onChange(control.copy(releaseBinding = option)) },
+                                        label = { Text(option.codeLabel) },
+                                        modifier = Modifier.testTag("release_fire_opt_${option.id}")
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Fire Pulse Duration", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = "${pulseDraft.roundToInt()} ms",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = GeForceLime
+                                )
+                            }
+                            SmoothSlider(
+                                value = control.releasePulseMs.toFloat().coerceIn(40f, 220f),
+                                onValueChange = { v ->
+                                    pulseDragging = true
+                                    pulseDraft = v
+                                },
+                                onValueChangeFinished = { v ->
+                                    pulseDragging = false
+                                    val ms = v.roundToInt().coerceIn(40, 220)
+                                    pulseDraft = ms.toFloat()
+                                    onChange(control.copy(releasePulseMs = ms))
+                                },
+                                valueRange = 40f..220f,
+                                accentColor = GeForceLime
+                            )
+                            if (!control.dragToAimEnabled) {
+                                OutlinedButton(
+                                    onClick = { onChange(control.copy(dragToAimEnabled = true)) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("enable_drag_aim_combo_btn")
+                                ) {
+                                    Text("Pair with Drag-to-Aim Camera Turn", fontSize = 12.sp)
+                                }
+                            }
+                        }
                     }
                 }
                 if (control.behavior == TriggerBehavior.TURBO) {

@@ -171,7 +171,9 @@ fun XboxTopHeaderBar(
     onLaunchCloudPlay: () -> Unit,
     onOpenWorkshop: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenAdminPanel: () -> Unit
+    onOpenAdminPanel: () -> Unit,
+    unreadNotificationCount: Int = 0,
+    onOpenNotifications: () -> Unit = {}
 ) {
     val clockLabel = remember {
         SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()).lowercase(Locale.getDefault())
@@ -221,6 +223,13 @@ fun XboxTopHeaderBar(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    NotificationBellButton(
+                        unreadCount = unreadNotificationCount,
+                        tint = Color.White,
+                        onClick = onOpenNotifications,
+                        buttonSize = 32.dp,
+                        iconSize = 18.dp
+                    )
                     XboxStatusCluster(
                         clockLabel = clockLabel,
                         isOverlayRunning = isOverlayRunning,
@@ -247,13 +256,22 @@ fun XboxTopHeaderBar(
                         onClick = onOpenProfile,
                         modifier = Modifier.weight(1f)
                     )
-                    XboxStatusCluster(
-                        clockLabel = clockLabel,
-                        isOverlayRunning = isOverlayRunning,
-                        isPrimaryAdmin = isPrimaryAdmin,
-                        onOpenAdminPanel = onOpenAdminPanel,
-                        onOpenGuide = onOpenGuide
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NotificationBellButton(
+                            unreadCount = unreadNotificationCount,
+                            tint = Color.White,
+                            onClick = onOpenNotifications,
+                            buttonSize = 32.dp,
+                            iconSize = 18.dp
+                        )
+                        XboxStatusCluster(
+                            clockLabel = clockLabel,
+                            isOverlayRunning = isOverlayRunning,
+                            isPrimaryAdmin = isPrimaryAdmin,
+                            onOpenAdminPanel = onOpenAdminPanel,
+                            onOpenGuide = onOpenGuide
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier.fillMaxWidth(),

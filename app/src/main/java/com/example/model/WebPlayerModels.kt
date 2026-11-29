@@ -164,7 +164,8 @@ data class WebStreamQualityConfig(
     val showWebRtcStatsHud: Boolean = true,
     val showControlsByDefault: Boolean = true,
     val antiAfkEnabled: Boolean = false,
-    val antiAfkIntervalSec: Int = 45
+    val antiAfkIntervalSec: Int = 45,
+    val autoWaitInGfnQueue: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)

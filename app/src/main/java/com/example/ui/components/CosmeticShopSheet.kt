@@ -183,6 +183,7 @@ fun CosmeticShopAndWardrobeSheet(
                         val isEquipped = when (item.type) {
                             CosmeticItemType.FRAME -> profile?.equippedFrameId == item.id
                             CosmeticItemType.NAME_TAG -> profile?.equippedNameTagId == item.id
+                            CosmeticItemType.BANNER -> profile?.equippedBannerId == item.id
                             CosmeticItemType.VERIFICATION_ICON -> profile?.equippedVerificationIconId == item.id
                         }
                         Card(

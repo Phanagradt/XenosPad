@@ -333,6 +333,51 @@ object CustomAssetStorage {
         }
     }
 
+    fun savePinnedGameLogoFromUri(context: Context, gameId: String, uri: Uri): Result<String> {
+        return runCatching {
+            val raw = decodeScaledBitmap(context, uri, maxEdge = 512)
+                ?: error("Could not decode selected logo image")
+            val side = minOf(raw.width, raw.height).coerceAtLeast(1)
+            val cropped = Bitmap.createBitmap(
+                raw,
+                (raw.width - side) / 2,
+                (raw.height - side) / 2,
+                side,
+                side
+            )
+            if (cropped != raw) raw.recycle()
+            val safeId = gameId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24).ifBlank { "game" }
+            val dir = File(context.filesDir, "pinned_game_art").apply { mkdirs() }
+            val outFile = File(dir, "logo_${safeId}_${System.currentTimeMillis()}.png")
+            dir.listFiles()?.forEach { old ->
+                if (old.name.startsWith("logo_${safeId}_")) old.delete()
+            }
+            FileOutputStream(outFile).use { out ->
+                cropped.compress(Bitmap.CompressFormat.PNG, 95, out)
+            }
+            cropped.recycle()
+            outFile.absolutePath
+        }
+    }
+
+    fun savePinnedGameBannerFromUri(context: Context, gameId: String, uri: Uri): Result<String> {
+        return runCatching {
+            val bitmap = decodeScaledBitmap(context, uri, maxEdge = 1280)
+                ?: error("Could not decode selected banner image")
+            val safeId = gameId.replace(Regex("[^A-Za-z0-9_-]"), "").take(24).ifBlank { "game" }
+            val dir = File(context.filesDir, "pinned_game_art").apply { mkdirs() }
+            val outFile = File(dir, "banner_${safeId}_${System.currentTimeMillis()}.jpg")
+            dir.listFiles()?.forEach { old ->
+                if (old.name.startsWith("banner_${safeId}_")) old.delete()
+            }
+            FileOutputStream(outFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            }
+            bitmap.recycle()
+            outFile.absolutePath
+        }
+    }
+
     private fun decodeScaledBitmap(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
         val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val source = ImageDecoder.createSource(context.contentResolver, uri)

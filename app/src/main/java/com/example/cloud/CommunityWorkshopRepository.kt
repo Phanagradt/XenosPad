@@ -142,7 +142,10 @@ class CommunityWorkshopRepository(
                     verifiedRole = existingProfile?.verifiedRole ?: false,
                     equippedFrameId = existingProfile?.equippedFrameId,
                     equippedNameTagId = existingProfile?.equippedNameTagId,
+                    equippedBannerId = existingProfile?.equippedBannerId,
                     equippedVerificationIconId = existingProfile?.equippedVerificationIconId,
+                    followersCount = existingProfile?.followersCount ?: 0,
+                    followingCount = existingProfile?.followingCount ?: 0,
                     updatedAtMs = System.currentTimeMillis()
                 )
             )
@@ -336,6 +339,7 @@ class CommunityWorkshopRepository(
         val fieldKey = when (type) {
             CosmeticItemType.FRAME -> "equippedFrameId"
             CosmeticItemType.NAME_TAG -> "equippedNameTagId"
+            CosmeticItemType.BANNER -> "equippedBannerId"
             CosmeticItemType.VERIFICATION_ICON -> "equippedVerificationIconId"
         }
         val cleanId = itemId?.let { sanitizeId(it) }
@@ -438,6 +442,7 @@ class CommunityWorkshopRepository(
             val clearUpdates = mutableMapOf<String, Any?>()
             if (currentProfile?.equippedFrameId == safeItemId) clearUpdates["equippedFrameId"] = null
             if (currentProfile?.equippedNameTagId == safeItemId) clearUpdates["equippedNameTagId"] = null
+            if (currentProfile?.equippedBannerId == safeItemId) clearUpdates["equippedBannerId"] = null
             if (currentProfile?.equippedVerificationIconId == safeItemId) clearUpdates["equippedVerificationIconId"] = null
             if (clearUpdates.isNotEmpty()) {
                 clearUpdates["updatedAt"] = FieldValue.serverTimestamp()
@@ -1282,7 +1287,10 @@ class CommunityWorkshopRepository(
             verifiedRole = (data["verifiedRole"] as? Boolean) ?: false,
             equippedFrameId = (data["equippedFrameId"] as? String)?.takeIf { it.isNotBlank() },
             equippedNameTagId = (data["equippedNameTagId"] as? String)?.takeIf { it.isNotBlank() },
+            equippedBannerId = (data["equippedBannerId"] as? String)?.takeIf { it.isNotBlank() },
             equippedVerificationIconId = (data["equippedVerificationIconId"] as? String)?.takeIf { it.isNotBlank() },
+            followersCount = ((data["followersCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+            followingCount = ((data["followingCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
             updatedAtMs = (data["updatedAt"] as? Timestamp)?.toDate()?.time ?: System.currentTimeMillis()
         )
     }

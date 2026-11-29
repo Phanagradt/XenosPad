@@ -21,9 +21,11 @@ import androidx.compose.ui.unit.dp
 import com.example.model.AppColorSchemeConfig
 import com.example.model.AppFontConfig
 import com.example.model.AppPlatformTheme
+import com.example.model.CustomAppThemeConfig
 
 val LocalAppPlatformTheme = compositionLocalOf { AppPlatformTheme.XENOS_DEFAULT }
 val LocalNintendoSwitchDarkMode = compositionLocalOf { false }
+val LocalCustomAppTheme = compositionLocalOf<CustomAppThemeConfig?> { null }
 
 private fun readableOnColor(bg: Color): Color =
     if (bg.luminance() > 0.42f) Color(0xFF0A1118) else Color.White
@@ -192,32 +194,80 @@ fun NexusPadTheme(
     nintendoSwitchDarkMode: Boolean = false,
     colorSchemeConfig: AppColorSchemeConfig = AppColorSchemeConfig(),
     fontConfig: AppFontConfig = AppFontConfig(),
+    customAppTheme: CustomAppThemeConfig? = null,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
+    val resolvedPlatformTheme = customAppTheme?.resolvedBasePlatformTheme() ?: platformTheme
     // Console themes like Steam Deck, Epic, Xbox, and PS5 are natively dark;
     // Nintendo Switch supports dedicated Basic White (light) and Basic Black (dark) modes!
-    val effectiveDark = when (platformTheme) {
-        AppPlatformTheme.XENOS_DEFAULT -> darkTheme
-        AppPlatformTheme.NINTENDO_SWITCH -> nintendoSwitchDarkMode
+    val effectiveDark = when {
+        customAppTheme != null -> Color(customAppTheme.canvasBgHex).luminance() <= 0.52f
+        resolvedPlatformTheme == AppPlatformTheme.XENOS_DEFAULT -> darkTheme
+        resolvedPlatformTheme == AppPlatformTheme.NINTENDO_SWITCH -> nintendoSwitchDarkMode
         else -> true
     }
-    val colorScheme = remember(effectiveDark, platformTheme, colorSchemeConfig, dynamicColor) {
-        when {
-            dynamicColor && platformTheme == AppPlatformTheme.XENOS_DEFAULT && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+    val colorScheme = remember(effectiveDark, resolvedPlatformTheme, colorSchemeConfig, customAppTheme, dynamicColor) {
+        val base = when {
+            dynamicColor && customAppTheme == null && resolvedPlatformTheme == AppPlatformTheme.XENOS_DEFAULT && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
                 if (effectiveDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             }
-            effectiveDark -> buildDarkColorScheme(colorSchemeConfig, platformTheme)
-            else -> buildLightColorScheme(colorSchemeConfig, platformTheme)
+            effectiveDark -> buildDarkColorScheme(colorSchemeConfig, resolvedPlatformTheme)
+            else -> buildLightColorScheme(colorSchemeConfig, resolvedPlatformTheme)
+        }
+        if (customAppTheme != null) {
+            val bg = Color(customAppTheme.canvasBgHex)
+            val surf = Color(customAppTheme.surfaceHex)
+            val primary = Color(customAppTheme.accentPrimaryHex)
+            val secondary = Color(customAppTheme.accentSecondaryHex)
+            val onBg = readableOnColor(bg)
+            val onSurf = readableOnColor(surf)
+            val elevated = lerp(surf, onSurf, 0.08f)
+            base.copy(
+                primary = primary,
+                onPrimary = readableOnColor(primary),
+                primaryContainer = lerp(surf, primary, 0.24f),
+                onPrimaryContainer = lerp(primary, onSurf, 0.2f),
+                secondary = secondary,
+                onSecondary = readableOnColor(secondary),
+                background = bg,
+                onBackground = onBg,
+                surface = surf,
+                onSurface = onSurf,
+                surfaceVariant = elevated,
+                onSurfaceVariant = onSurf.copy(alpha = 0.72f),
+                surfaceContainerLowest = bg,
+                surfaceContainerLow = surf,
+                surfaceContainer = surf,
+                surfaceContainerHigh = elevated,
+                outline = lerp(surf, primary, 0.42f),
+                outlineVariant = lerp(surf, onSurf, 0.22f)
+            )
+        } else {
+            base
         }
     }
     val typography = remember(fontConfig) { buildNexusTypography(fontConfig) }
-    val shapes = remember(platformTheme) { buildPlatformShapes(platformTheme) }
+    val shapes = remember(resolvedPlatformTheme, customAppTheme) {
+        if (customAppTheme != null) {
+            val c = customAppTheme.cardCornerDp.coerceIn(4f, 28f)
+            Shapes(
+                extraSmall = RoundedCornerShape((c * 0.35f).dp),
+                small = RoundedCornerShape((c * 0.65f).dp),
+                medium = RoundedCornerShape(c.dp),
+                large = RoundedCornerShape((c + 4f).dp),
+                extraLarge = RoundedCornerShape((c + 8f).dp)
+            )
+        } else {
+            buildPlatformShapes(resolvedPlatformTheme)
+        }
+    }
 
     CompositionLocalProvider(
-        LocalAppPlatformTheme provides platformTheme,
-        LocalNintendoSwitchDarkMode provides nintendoSwitchDarkMode
+        LocalAppPlatformTheme provides resolvedPlatformTheme,
+        LocalNintendoSwitchDarkMode provides nintendoSwitchDarkMode,
+        LocalCustomAppTheme provides customAppTheme
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

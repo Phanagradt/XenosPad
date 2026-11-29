@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
@@ -122,7 +124,9 @@ fun PlatformTopBar(
     nintendoSwitchDarkMode: Boolean = false,
     communityPosts: List<CommunityTopicPost> = emptyList(),
     onOpenPublicProfile: (String) -> Unit = {},
-    onToggleNintendoSwitchDarkMode: () -> Unit = {}
+    onToggleNintendoSwitchDarkMode: () -> Unit = {},
+    unreadNotificationCount: Int = 0,
+    onOpenNotifications: () -> Unit = {}
 ) {
     val clockLabel = remember {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
@@ -198,7 +202,7 @@ fun PlatformTopBar(
                         }
                     }
 
-                    // Blue Steam notification / Workshop pill (matches the blue icon in Steam Big Picture)
+                    // Blue Steam Workshop pill
                     Surface(
                         color = Color(0xFF1A9FFF),
                         shape = RoundedCornerShape(3.dp),
@@ -216,6 +220,14 @@ fun PlatformTopBar(
                             )
                         }
                     }
+
+                    NotificationBellButton(
+                        unreadCount = unreadNotificationCount,
+                        tint = Color.White,
+                        onClick = onOpenNotifications,
+                        buttonSize = 30.dp,
+                        iconSize = 18.dp
+                    )
 
                     Icon(Icons.Default.Wifi, contentDescription = null, tint = Color(0xFFD0DCEB), modifier = Modifier.size(14.dp))
                     Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = Color(0xFF59BF40), modifier = Modifier.size(14.dp))
@@ -340,6 +352,13 @@ fun PlatformTopBar(
                                 modifier = Modifier.size(19.dp)
                             )
                         }
+                        NotificationBellButton(
+                            unreadCount = unreadNotificationCount,
+                            tint = Color(0xFFD8D8D8),
+                            onClick = onOpenNotifications,
+                            buttonSize = 36.dp,
+                            iconSize = 19.dp
+                        )
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -376,7 +395,9 @@ fun PlatformTopBar(
                 onLaunchCloudPlay = onLaunchXboxCloudPlay,
                 onOpenWorkshop = onOpenWorkshop,
                 onOpenSettings = onOpenXboxSettings,
-                onOpenAdminPanel = onOpenAdminPanel
+                onOpenAdminPanel = onOpenAdminPanel,
+                unreadNotificationCount = unreadNotificationCount,
+                onOpenNotifications = onOpenNotifications
             )
         }
 
@@ -390,7 +411,9 @@ fun PlatformTopBar(
                 onOpenProfile = onOpenProfile,
                 onOpenPublicProfile = onOpenPublicProfile,
                 onToggleDarkMode = onToggleNintendoSwitchDarkMode,
-                onOpenAdminPanel = onOpenAdminPanel
+                onOpenAdminPanel = onOpenAdminPanel,
+                unreadNotificationCount = unreadNotificationCount,
+                onOpenNotifications = onOpenNotifications
             )
         }
 
@@ -406,7 +429,9 @@ fun PlatformTopBar(
                 onOpenSearch = onOpenWorkshop,
                 onOpenSettings = onOpenPs5Settings,
                 onOpenProfile = onOpenProfile,
-                onOpenAdminPanel = onOpenAdminPanel
+                onOpenAdminPanel = onOpenAdminPanel,
+                unreadNotificationCount = unreadNotificationCount,
+                onOpenNotifications = onOpenNotifications
             )
         }
 
@@ -439,13 +464,20 @@ fun PlatformTopBar(
                             AdminRoleBadge(size = 28.dp)
                         }
                     }
+                    NotificationBellButton(
+                        unreadCount = unreadNotificationCount,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        onClick = onOpenNotifications,
+                        buttonSize = 44.dp,
+                        iconSize = 22.dp
+                    )
                     IconButton(
                         onClick = onOpenWorkshop,
                         modifier = Modifier.testTag("topbar_workshop_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Palette,
-                            contentDescription = "Button Theme Workshop & Community",
+                            contentDescription = "Workshop & Community",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -463,6 +495,47 @@ fun PlatformTopBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
+            )
+        }
+    }
+}
+
+@Composable
+fun NotificationBellButton(
+    unreadCount: Int,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 36.dp,
+    iconSize: Dp = 20.dp
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = modifier
+            .size(buttonSize)
+            .testTag("topbar_notifications_bell_btn")
+    ) {
+        BadgedBox(
+            badge = {
+                if (unreadCount > 0) {
+                    Badge(
+                        containerColor = Color(0xFFE53935),
+                        contentColor = Color.White
+                    ) {
+                        Text(
+                            text = if (unreadCount > 9) "9+" else "$unreadCount",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+        ) {
+            Icon(
+                imageVector = Icons.Default.Notifications,
+                contentDescription = "Notifications Inbox",
+                tint = tint,
+                modifier = Modifier.size(iconSize)
             )
         }
     }
@@ -1091,11 +1164,16 @@ fun PlatformThemeLogoBadge(
                 modifier = Modifier
                     .size(size)
                     .clip(shape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF0E1B2E), Color(0xFF1B3A5C))))
+                    .background(Color.Black)
                     .border(1.5.dp, Color(0xFF66C0F4), shape),
                 contentAlignment = Alignment.Center
             ) {
-                SteamCrankLogoMark(size = 28.dp)
+                Image(
+                    painter = painterResource(id = R.drawable.ic_steam_theme_logo),
+                    contentDescription = "SteamOS Theme Logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(size - 10.dp)
+                )
             }
         }
 
@@ -1104,11 +1182,16 @@ fun PlatformThemeLogoBadge(
                 modifier = Modifier
                     .size(size)
                     .clip(shape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF141414), Color(0xFF2A2A2A))))
+                    .background(Color.White)
                     .border(1.5.dp, Color(0xFFE0E0E0), shape),
                 contentAlignment = Alignment.Center
             ) {
-                EpicGamesShieldMark()
+                Image(
+                    painter = painterResource(id = R.drawable.ic_epic_theme_logo),
+                    contentDescription = "Epic Games Theme Logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(size - 10.dp)
+                )
             }
         }
 
@@ -1117,14 +1200,15 @@ fun PlatformThemeLogoBadge(
                 modifier = Modifier
                     .size(size)
                     .clip(shape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF0D2812), Color(0xFF107C10))))
+                    .background(XboxBrandGreen)
                     .border(1.5.dp, XboxFocusGreen, shape),
                 contentAlignment = Alignment.Center
             ) {
-                XboxOrbMark(
-                    size = 28.dp,
-                    sphereColor = Color.White,
-                    arcColor = XboxBrandGreen
+                Image(
+                    painter = painterResource(id = R.drawable.ic_xbox_theme_logo),
+                    contentDescription = "Xbox Theme Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -1134,7 +1218,7 @@ fun PlatformThemeLogoBadge(
                 modifier = Modifier
                     .size(size)
                     .clip(shape)
-                    .background(Color(0xFFE60012))
+                    .background(Color(0xFFDC281E))
                     .border(
                         1.5.dp,
                         if (nintendoDarkMode) Color(0xFF19D9EA) else Color.White,
@@ -1142,11 +1226,11 @@ fun PlatformThemeLogoBadge(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                NintendoJoyConMark(
-                    size = 26.dp,
-                    leftColor = Color.White,
-                    rightColor = Color.White,
-                    cutoutColor = Color(0xFFE60012)
+                Image(
+                    painter = painterResource(id = R.drawable.ic_switch_theme_logo),
+                    contentDescription = "Nintendo Switch Theme Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -1156,87 +1240,19 @@ fun PlatformThemeLogoBadge(
                 modifier = Modifier
                     .size(size)
                     .clip(shape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF003791), Color(0xFF0070D1))))
-                    .border(1.5.dp, Color(0xFF66B8FF), shape),
+                    .background(Color.White)
+                    .border(1.5.dp, Color(0xFF0070D1), shape),
                 contentAlignment = Alignment.Center
             ) {
-                PlayStationEmblemMark()
+                Image(
+                    painter = painterResource(id = R.drawable.ic_ps5_theme_logo),
+                    contentDescription = "PlayStation 5 Theme Logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                )
             }
-        }
-    }
-}
-
-@Composable
-private fun SteamCrankLogoMark(size: Dp = 28.dp) {
-    Canvas(modifier = Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val radius = this.size.minDimension / 2f
-        val center = Offset(w / 2f, h / 2f)
-
-        // Outer Steam circular medallion
-        drawCircle(
-            color = Color(0xFF12233B),
-            radius = radius,
-            center = center
-        )
-        drawCircle(
-            color = Color.White,
-            radius = radius - 1.5f,
-            center = center,
-            style = Stroke(width = 2.2f)
-        )
-
-        // Upper-right pivot ring & hub
-        val topPivot = Offset(w * 0.65f, h * 0.36f)
-        val lowPivot = Offset(w * 0.37f, h * 0.67f)
-        val tailStart = Offset(w * 0.08f, h * 0.56f)
-
-        // Diagonal crank arm connecting pivots
-        drawLine(
-            color = Color.White,
-            start = tailStart,
-            end = lowPivot,
-            strokeWidth = w * 0.14f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = Color.White,
-            start = lowPivot,
-            end = topPivot,
-            strokeWidth = w * 0.16f,
-            cap = StrokeCap.Round
-        )
-
-        // Upper-right joint
-        drawCircle(color = Color.White, radius = w * 0.17f, center = topPivot)
-        drawCircle(color = Color(0xFF12233B), radius = w * 0.085f, center = topPivot)
-
-        // Lower-left joint
-        drawCircle(color = Color.White, radius = w * 0.13f, center = lowPivot)
-        drawCircle(color = Color(0xFF12233B), radius = w * 0.06f, center = lowPivot)
-    }
-}
-
-@Composable
-private fun PlayStationEmblemMark() {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp)
-    ) {
-        Text(
-            text = "PS",
-            color = Color.White,
-            fontWeight = FontWeight.Black,
-            fontSize = 15.sp,
-            letterSpacing = (-0.5).sp,
-            lineHeight = 15.sp
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("△", color = Color(0xFF66E0A3), fontSize = 6.5.sp, fontWeight = FontWeight.Bold, lineHeight = 7.sp)
-            Text("○", color = Color(0xFFFF8A8A), fontSize = 6.5.sp, fontWeight = FontWeight.Bold, lineHeight = 7.sp)
-            Text("✕", color = Color(0xFF8CC8FF), fontSize = 6.5.sp, fontWeight = FontWeight.Bold, lineHeight = 7.sp)
-            Text("□", color = Color(0xFFF3A4E8), fontSize = 6.5.sp, fontWeight = FontWeight.Bold, lineHeight = 7.sp)
         }
     }
 }

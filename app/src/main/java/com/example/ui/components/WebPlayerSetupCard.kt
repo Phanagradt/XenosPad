@@ -517,6 +517,13 @@ fun WebPlayerSetupCard(
                 testTag = "setup_web_stats_hud"
             )
             WebPlayerToggleRow(
+                title = "Auto-Wait in GeForce NOW Queue",
+                subtitle = "Automatically run GeForce NOW in the background with a live queue notification bar whenever a queue appears (skips asking every time)",
+                checked = config.autoWaitInGfnQueue,
+                onCheckedChange = { onUpdate(config.copy(autoWaitInGfnQueue = it)) },
+                testTag = "setup_web_auto_wait_queue"
+            )
+            WebPlayerToggleRow(
                 title = "Anti-AFK / Queue Keeper",
                 subtitle = "Prevents GeForce NOW idle disconnects during queues or short breaks with harmless micro keep-alive ticks",
                 checked = config.antiAfkEnabled,

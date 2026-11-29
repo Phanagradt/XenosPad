@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,11 +15,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -23,20 +30,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.Gamepad
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -61,35 +78,43 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.model.ControlAccent
 import com.example.model.ControllerProfile
+import com.example.model.CustomAssetStorage
 import com.example.model.GameFilterState
 import com.example.model.GfnRegionPreset
 import com.example.model.PinnedGame
-import com.example.model.PinnedGameCatalog
+import com.example.model.PinnedGamePlatform
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.TacticalCyan
-import com.example.webplayer.RegionPingMonitor
-import com.example.webplayer.RegionPingResult
+import com.example.webplayer.GameCatalogSearchEngine
+import com.example.webplayer.GameSearchCandidate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
- * Cockpit Pinned Games Hub: lets players pin favorite GeForce NOW titles linked to a
- * specific Controller Layout Profile, Freestyle Filter Slot, and Built-in Region Bypass.
- * Tapping Play auto-applies all 3 settings and opens Web Play Mode immediately.
+ * Cockpit "Pinned Games" Quick-Launch Hub.
+ * Each pinned game automatically switches to its linked Control Layout,
+ * Freestyle Filter slot, and Region Bypass, then directly launches GeForce NOW,
+ * Xbox Cloud (xCloud), or Steam Link.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PinnedGamesHubCard(
     pinnedGames: List<PinnedGame>,
     profiles: List<ControllerProfile>,
-    activeProfileId: String?,
+    activeProfileId: String? = null,
     filterState: GameFilterState,
     defaultRegion: GfnRegionPreset,
     onLaunchPinnedGame: (PinnedGame) -> Unit,
@@ -98,45 +123,25 @@ fun PinnedGamesHubCard(
     modifier: Modifier = Modifier
 ) {
     val primary = MaterialTheme.colorScheme.primary
-    val scope = rememberCoroutineScope()
-    val regionPings by RegionPingMonitor.pings.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) {
-        RegionPingMonitor.refreshIfStale(scope)
-    }
-
     var editingGame by remember { mutableStateOf<PinnedGame?>(null) }
-    var isCreatingNew by remember { mutableStateOf(false) }
-
-    fun openCreateDialog(prefillTitle: String = "") {
-        isCreatingNew = true
-        editingGame = PinnedGame(
-            id = UUID.randomUUID().toString(),
-            title = prefillTitle,
-            profileId = activeProfileId ?: profiles.firstOrNull()?.id.orEmpty(),
-            filterSlot = filterState.activeSlot.coerceIn(0, 3),
-            regionPreset = defaultRegion,
-            accentHex = ControlAccent.LIME.hex,
-            customLaunchUrl = ""
-        )
-    }
+    var showCreateDialog by remember { mutableStateOf(false) }
 
     Card(
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
-            .testTag("cockpit_pinned_games_hub")
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.extraLarge)
+            .testTag("cockpit_pinned_games_card")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -144,7 +149,7 @@ fun PinnedGamesHubCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = primary.copy(alpha = 0.16f)
                     ) {
                         Icon(
@@ -152,8 +157,8 @@ fun PinnedGamesHubCard(
                             contentDescription = null,
                             tint = primary,
                             modifier = Modifier
-                                .padding(7.dp)
-                                .size(18.dp)
+                                .padding(8.dp)
+                                .size(20.dp)
                         )
                     }
                     Column {
@@ -164,27 +169,20 @@ fun PinnedGamesHubCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Auto-loads layout, filter & region in 1 tap",
+                            text = "Search any game • Launch on GeForce NOW, xCloud, or Steam Link",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-
                 OutlinedButton(
-                    onClick = { openCreateDialog() },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    onClick = { showCreateDialog = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
-                        .height(36.dp)
-                        .testTag("pinned_games_add_button")
+                        .height(40.dp)
+                        .testTag("cockpit_add_pinned_game_btn")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Pin Game", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -194,63 +192,53 @@ fun PinnedGamesHubCard(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showCreateDialog = true }
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "Pin your favorite GeForce NOW games to launch with the exact layout profile, Freestyle filter, and server region.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = TacticalCyan,
+                            modifier = Modifier.size(28.dp)
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            PinnedGameCatalog.quickSuggestions.take(4).forEach { title ->
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { openCreateDialog(prefillTitle = title) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    },
-                                    label = { Text(title, fontSize = 12.sp) },
-                                    modifier = Modifier.testTag("quick_pin_${title.lowercase().replace(" ", "_")}")
-                                )
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pin your favorite games — no URLs needed",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Search a game by name, choose GeForce NOW, Xbox Cloud, or Steam Link, and launch in 1 tap.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
             } else {
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
                     items(pinnedGames, key = { it.id }) { game ->
                         val linkedProfile = profiles.firstOrNull { it.id == game.profileId }
                         val filterLabel = when (game.filterSlot) {
-                            1 -> "S1 • ${filterState.styleForSlot(1).name}"
-                            2 -> "S2 • ${filterState.styleForSlot(2).name}"
-                            3 -> "S3 • ${filterState.styleForSlot(3).name}"
+                            in 1..3 -> filterState.styles.getOrNull(game.filterSlot - 1)?.name
+                                ?: "Style ${game.filterSlot}"
                             else -> "Filter Off"
                         }
                         PinnedGameCardItem(
                             game = game,
                             profileName = linkedProfile?.name ?: "Default Layout",
                             filterLabel = filterLabel,
-                            pingResult = regionPings[game.regionPreset],
                             onPlay = { onLaunchPinnedGame(game) },
-                            onEdit = {
-                                isCreatingNew = false
-                                editingGame = game
-                            },
-                            onDelete = { onDeletePinnedGame(game.id) }
+                            onEdit = { editingGame = game }
                         )
                     }
                 }
@@ -258,17 +246,34 @@ fun PinnedGamesHubCard(
         }
     }
 
-    val dialogTarget = editingGame
-    if (dialogTarget != null) {
+    if (showCreateDialog) {
         PinnedGameEditorDialog(
-            initialGame = dialogTarget,
-            isNew = isCreatingNew,
+            existing = null,
             profiles = profiles,
             filterState = filterState,
-            regionPings = regionPings,
+            defaultRegion = defaultRegion,
+            onDismiss = { showCreateDialog = false },
+            onSave = { saved ->
+                onSavePinnedGame(saved)
+                showCreateDialog = false
+            },
+            onDelete = null
+        )
+    }
+
+    editingGame?.let { target ->
+        PinnedGameEditorDialog(
+            existing = target,
+            profiles = profiles,
+            filterState = filterState,
+            defaultRegion = defaultRegion,
             onDismiss = { editingGame = null },
             onSave = { saved ->
                 onSavePinnedGame(saved)
+                editingGame = null
+            },
+            onDelete = {
+                onDeletePinnedGame(target.id)
                 editingGame = null
             }
         )
@@ -280,146 +285,209 @@ private fun PinnedGameCardItem(
     game: PinnedGame,
     profileName: String,
     filterLabel: String,
-    pingResult: RegionPingResult?,
     onPlay: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onEdit: () -> Unit
 ) {
-    val cardAccent = Color(game.accentHex)
+    val platformAccent = Color(game.platform.accentHex)
+    val accent = if (game.accentHex != ControlAccent.LIME.hex) Color(game.accentHex) else platformAccent
+    val badgeLetter = game.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "G"
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier
-            .width(248.dp)
-            .border(1.dp, cardAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .width(236.dp)
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
             .testTag("pinned_game_card_${game.id}")
     ) {
-        Column {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Landscape cover banner header + 1:1 game logo badge
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(92.dp)
                     .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(cardAccent, TacticalCyan)
+                        Brush.linearGradient(
+                            colors = listOf(
+                                accent.copy(alpha = 0.28f),
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            )
                         )
                     )
-            )
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                if (game.resolvedBannerModel() != null) {
+                    PinnedGameBannerArt(
+                        game = game,
+                        showBottomScrim = true,
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
+
+                // Platform pill top-left
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.68f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .border(1.dp, platformAccent.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
                 ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = platformIcon(game.platform),
+                            contentDescription = null,
+                            tint = platformAccent,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = game.platform.shortLabel.uppercase(),
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = JetBrainsMonoFontFamily
+                        )
+                    }
+                }
+
+                // Edit icon top-right
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .testTag("edit_pinned_game_${game.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit pinned game",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
+                // 1:1 Game Logo + Title along bottom of landscape banner
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xCC0D1117))
+                            .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (game.resolvedLogoModel() != null) {
+                            PinnedGameLogoArt(
+                                game = game,
+                                logoPadding = 3.dp,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = badgeLetter,
+                                color = accent,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp,
+                                fontFamily = JetBrainsMonoFontFamily
+                            )
+                        }
+                    }
                     Text(
                         text = game.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(
-                            onClick = onEdit,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .testTag("pinned_game_edit_${game.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Edit pinned game",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier
-                                .size(30.dp)
-                                .testTag("pinned_game_delete_${game.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteOutline,
-                                contentDescription = "Remove pinned game",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
                 }
+            }
 
-                // Linked Profile, Filter, and Region pills
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     PinnedSpecRow(
                         icon = Icons.Default.Gamepad,
                         text = profileName,
-                        tint = cardAccent
+                        tint = accent
                     )
-                    PinnedSpecRow(
-                        icon = Icons.Default.Tune,
-                        text = filterLabel,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Public,
-                            contentDescription = null,
-                            tint = TacticalCyan,
-                            modifier = Modifier.size(13.dp)
+                    if (game.platform != PinnedGamePlatform.STEAM_LINK) {
+                        PinnedSpecRow(
+                            icon = Icons.Default.FilterVintage,
+                            text = filterLabel,
+                            tint = TacticalCyan
                         )
-                        Text(
+                        PinnedSpecRow(
+                            icon = Icons.Default.Public,
                             text = if (game.regionPreset.isEnabled) {
-                                "${game.regionPreset.shortCode} • ${game.regionPreset.displayName.substringBefore(" (")}"
+                                "Region: ${game.regionPreset.shortCode}"
                             } else {
-                                "Local Server"
+                                "Local Region"
                             },
-                            fontSize = 11.sp,
-                            color = TacticalCyan,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        RegionPingPill(result = pingResult)
+                    } else {
+                        PinnedSpecRow(
+                            icon = Icons.Default.Computer,
+                            text = "Touch Overlay + Steam Link",
+                            tint = platformAccent
+                        )
                     }
                 }
 
                 Button(
                     onClick = onPlay,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(11.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = cardAccent,
-                        contentColor = Color(0xFF0A0D12)
+                        containerColor = platformAccent,
+                        contentColor = Color.White
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(40.dp)
-                        .testTag("pinned_game_play_${game.id}")
+                        .testTag("play_pinned_game_${game.id}")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Play in Web Mode", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Play on ${game.platform.shortLabel}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
     }
 }
 
+private fun platformIcon(platform: PinnedGamePlatform): ImageVector = when (platform) {
+    PinnedGamePlatform.GEFORCE_NOW -> Icons.Default.CloudQueue
+    PinnedGamePlatform.XBOX_CLOUD -> Icons.Default.SportsEsports
+    PinnedGamePlatform.STEAM_LINK -> Icons.Default.Computer
+}
+
 @Composable
 private fun PinnedSpecRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     text: String,
     tint: Color
 ) {
@@ -427,244 +495,797 @@ private fun PinnedSpecRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(13.dp)
-        )
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
         Text(
             text = text,
-            fontSize = 11.sp,
-            color = tint,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
 }
 
+/**
+ * Clean 2-step Pinned Game Picker & Editor Dialog:
+ * Step 1: Search any game by name (live Steam Store search + curated cloud hits) — zero URL pasting!
+ * Step 2: Choose which platform to play on (GeForce NOW, Xbox Cloud / xCloud, or Steam Link)
+ *         plus optional control layout, visual filter, and region.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PinnedGameEditorDialog(
-    initialGame: PinnedGame,
-    isNew: Boolean,
+    existing: PinnedGame?,
     profiles: List<ControllerProfile>,
     filterState: GameFilterState,
-    regionPings: Map<GfnRegionPreset, RegionPingResult>,
+    defaultRegion: GfnRegionPreset,
     onDismiss: () -> Unit,
-    onSave: (PinnedGame) -> Unit
+    onSave: (PinnedGame) -> Unit,
+    onDelete: (() -> Unit)?
 ) {
-    var title by remember(initialGame.id) { mutableStateOf(initialGame.title) }
-    var selectedProfileId by remember(initialGame.id) {
-        mutableStateOf(
-            if (profiles.any { it.id == initialGame.profileId }) {
-                initialGame.profileId
-            } else {
-                profiles.firstOrNull()?.id.orEmpty()
-            }
-        )
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isEditing = existing != null
+    val draftGameId = remember(existing?.id) { existing?.id ?: UUID.randomUUID().toString() }
+    // Step 0 = Search & Pick Game, Step 1 = Choose Platform, Custom Artwork & Settings
+    var step by remember { mutableIntStateOf(if (isEditing) 1 else 0) }
+    var searchQuery by remember { mutableStateOf(existing?.title ?: "") }
+    var searchResults by remember { mutableStateOf(GameCatalogSearchEngine.popularDefaults()) }
+    var isSearching by remember { mutableStateOf(false) }
+
+    var selectedTitle by remember { mutableStateOf(existing?.title ?: "") }
+    var selectedCoverUrl by remember { mutableStateOf(existing?.coverImageUrl ?: "") }
+    var selectedLogoUrl by remember { mutableStateOf(existing?.logoImageUrl ?: "") }
+    var customLogoPath by remember { mutableStateOf(existing?.customLogoPath ?: "") }
+    var customBannerPath by remember { mutableStateOf(existing?.customBannerPath ?: "") }
+    var isSavingArt by remember { mutableStateOf(false) }
+
+    var selectedPlatform by remember {
+        mutableStateOf(existing?.platform ?: PinnedGamePlatform.GEFORCE_NOW)
     }
-    var selectedFilterSlot by remember(initialGame.id) { mutableIntStateOf(initialGame.filterSlot.coerceIn(0, 3)) }
-    var selectedRegion by remember(initialGame.id) { mutableStateOf(initialGame.regionPreset) }
-    var selectedAccentHex by remember(initialGame.id) { mutableLongStateOf(initialGame.accentHex) }
-    var customUrl by remember(initialGame.id) { mutableStateOf(initialGame.customLaunchUrl) }
+    var selectedProfileId by remember {
+        mutableStateOf(existing?.profileId ?: profiles.firstOrNull { it.isActive }?.id ?: profiles.firstOrNull()?.id.orEmpty())
+    }
+    var selectedFilterSlot by remember { mutableIntStateOf(existing?.filterSlot ?: filterState.activeSlot) }
+    var selectedRegion by remember { mutableStateOf(existing?.regionPreset ?: defaultRegion) }
+    var selectedAccentHex by remember { mutableLongStateOf(existing?.accentHex ?: selectedPlatform.accentHex) }
+
+    val logoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            isSavingArt = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    CustomAssetStorage.savePinnedGameLogoFromUri(context, draftGameId, uri)
+                }
+                isSavingArt = false
+                result.onSuccess { savedPath ->
+                    customLogoPath = savedPath
+                    Toast.makeText(context, "Custom 1:1 Logo uploaded", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Failed to load logo image", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val bannerPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            isSavingArt = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    CustomAssetStorage.savePinnedGameBannerFromUri(context, draftGameId, uri)
+                }
+                isSavingArt = false
+                result.onSuccess { savedPath ->
+                    customBannerPath = savedPath
+                    Toast.makeText(context, "Custom Landscape Banner uploaded", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Failed to load banner image", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(searchQuery, step) {
+        if (step != 0) return@LaunchedEffect
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            searchResults = GameCatalogSearchEngine.popularDefaults()
+            isSearching = false
+            return@LaunchedEffect
+        }
+        isSearching = true
+        delay(260L)
+        searchResults = GameCatalogSearchEngine.searchGames(q)
+        isSearching = false
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                text = if (isNew) "Pin Game Preset" else "Edit Pinned Game",
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Game Title") },
-                    placeholder = { Text("e.g. Fortnite, Apex Legends") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pinned_editor_title_input")
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    PinnedGameCatalog.quickSuggestions.take(6).forEach { suggestion ->
-                        FilterChip(
-                            selected = title.equals(suggestion, ignoreCase = true),
-                            onClick = { title = suggestion },
-                            label = { Text(suggestion, fontSize = 11.sp) }
+                if (step == 1 && !isEditing) {
+                    IconButton(
+                        onClick = { step = 0 },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to game search",
+                            modifier = Modifier.size(18.dp)
                         )
                     }
+                } else {
+                    Icon(
+                        imageVector = if (step == 0) Icons.Default.Search else Icons.Default.PushPin,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
-
-                // Linked Layout Profile
-                Text(
-                    text = "AUTO-LOAD LAYOUT PROFILE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Column {
+                    Text(
+                        text = when {
+                            isEditing -> "Edit Pinned Game"
+                            step == 0 -> "Pin a Game"
+                            else -> "Choose Platform"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = when {
+                            step == 0 -> "Step 1 of 2 • Search game title"
+                            else -> "Step 2 of 2 • Where do you want to play?"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        text = {
+            if (step == 0) {
+                // STEP 1: Clean live game search
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    profiles.forEach { profile ->
-                        FilterChip(
-                            selected = selectedProfileId == profile.id,
-                            onClick = { selectedProfileId = profile.id },
-                            label = {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search game (Fortnite, Cyberpunk, Starfield...)") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        trailingIcon = {
+                            when {
+                                isSearching -> CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                searchQuery.isNotEmpty() -> IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear search")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pinned_game_title_input")
+                    )
+
+                    Text(
+                        text = if (searchQuery.isBlank()) "POPULAR GAMES" else "MATCHING GAMES",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp, max = 330.dp)
+                    ) {
+                        items(searchResults, key = { it.id }) { candidate ->
+                            GameSearchResultRow(
+                                candidate = candidate,
+                                onSelect = {
+                                    selectedTitle = candidate.title
+                                    selectedCoverUrl = candidate.coverImageUrl
+                                    selectedLogoUrl = candidate.logoImageUrl
+                                    selectedPlatform = candidate.recommendedPlatform
+                                    selectedAccentHex = candidate.accentHex
+                                    step = 1
+                                }
+                            )
+                        }
+
+                        if (searchQuery.trim().length >= 2 &&
+                            searchResults.none { it.title.equals(searchQuery.trim(), ignoreCase = true) }
+                        ) {
+                            item(key = "custom_typed_game") {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            selectedTitle = searchQuery.trim()
+                                            selectedCoverUrl = ""
+                                            selectedLogoUrl = ""
+                                            step = 1
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Add,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Use \"${searchQuery.trim()}\"",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Pin this custom title and pick your platform next",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // STEP 2: Selected game preview + Custom Logo & Banner upload + Platform selector + Layout/Filter/Region
+                val previewGame = PinnedGame(
+                    id = draftGameId,
+                    title = selectedTitle.ifBlank { "Untitled Game" },
+                    profileId = selectedProfileId,
+                    filterSlot = selectedFilterSlot,
+                    regionPreset = selectedRegion,
+                    accentHex = selectedAccentHex,
+                    platform = selectedPlatform,
+                    coverImageUrl = selectedCoverUrl,
+                    logoImageUrl = selectedLogoUrl,
+                    customLogoPath = customLogoPath,
+                    customBannerPath = customBannerPath
+                )
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    // Selected game card header
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(selectedPlatform.accentHex).copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PinnedGameLogoArt(
+                                    game = previewGame,
+                                    fallbackIcon = Icons.Default.Gamepad,
+                                    iconTint = Color(selectedPlatform.accentHex),
+                                    logoPadding = 5.dp,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = profile.name,
-                                    fontSize = 12.sp,
+                                    text = selectedTitle.ifBlank { "Untitled Game" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            }
-                        )
-                    }
-                }
-
-                // Linked Freestyle Filter Slot
-                Text(
-                    text = "AUTO-LOAD FREESTYLE FILTER",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val slotOptions = listOf(
-                        0 to "Off",
-                        1 to "S1 (${filterState.styleForSlot(1).name})",
-                        2 to "S2 (${filterState.styleForSlot(2).name})",
-                        3 to "S3 (${filterState.styleForSlot(3).name})"
-                    )
-                    slotOptions.forEach { (slot, label) ->
-                        FilterChip(
-                            selected = selectedFilterSlot == slot,
-                            onClick = { selectedFilterSlot = slot },
-                            label = { Text(label, fontSize = 11.sp) }
-                        )
-                    }
-                }
-
-                // Linked Region Bypass
-                Text(
-                    text = "AUTO-LOAD REGION BYPASS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TacticalCyan
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    GfnRegionPreset.entries.forEach { region ->
-                        FilterChip(
-                            selected = selectedRegion == region,
-                            onClick = { selectedRegion = region },
-                            label = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(
-                                        text = if (region == GfnRegionPreset.OFF) {
-                                            "Off"
-                                        } else {
-                                            "${region.shortCode} • ${region.displayName.substringBefore(" (")}"
-                                        },
-                                        fontSize = 11.sp
-                                    )
-                                    RegionPingPill(result = regionPings[region])
-                                }
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = TacticalCyan.copy(alpha = 0.22f),
-                                selectedLabelColor = TacticalCyan
-                            )
-                        )
-                    }
-                }
-
-                // Accent Color
-                Text(
-                    text = "CARD ACCENT",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ControlAccent.entries.forEach { swatch ->
-                        val isChosen = selectedAccentHex == swatch.hex
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color(swatch.hex))
-                                .border(
-                                    width = if (isChosen) 2.5.dp else 1.dp,
-                                    color = if (isChosen) Color.White else Color.Black.copy(alpha = 0.3f),
-                                    shape = CircleShape
+                                Text(
+                                    text = "1:1 Logo for square tiles • Banner for landscape",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                .clickable { selectedAccentHex = swatch.hex },
-                            contentAlignment = Alignment.Center
+                            }
+                            if (!isEditing) {
+                                TextButton(onClick = { step = 0 }) {
+                                    Text("Change", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    // Custom 1:1 Logo & Landscape Banner Artwork Upload Section
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "GAME LOGO & BANNER",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (isSavingArt) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // 1:1 Game Logo slot
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .weight(1f)
+                                .border(
+                                    1.dp,
+                                    if (previewGame.hasCustomLogo()) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    RoundedCornerShape(12.dp)
+                                )
                         ) {
-                            if (isChosen) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(16.dp)
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF141821))
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            logoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
+                                        .testTag("pinned_upload_logo_preview"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    PinnedGameLogoArt(
+                                        game = previewGame,
+                                        fallbackIcon = Icons.Default.AddPhotoAlternate,
+                                        iconTint = MaterialTheme.colorScheme.primary,
+                                        logoPadding = 6.dp,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Text(
+                                    text = "1:1 Logo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            logoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .height(30.dp)
+                                            .testTag("pinned_upload_logo_btn")
+                                    ) {
+                                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Upload", fontSize = 10.sp)
+                                    }
+                                    if (customLogoPath.isNotBlank()) {
+                                        IconButton(
+                                            onClick = { customLogoPath = "" },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Refresh,
+                                                contentDescription = "Reset custom logo",
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Landscape Banner slot
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .border(
+                                    1.dp,
+                                    if (previewGame.hasCustomBanner()) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                    RoundedCornerShape(12.dp)
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(64.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF141821))
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            bannerPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }
+                                        .testTag("pinned_upload_banner_preview"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (previewGame.resolvedBannerModel() != null) {
+                                        PinnedGameBannerArt(
+                                            game = previewGame,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Image,
+                                            contentDescription = "Upload landscape banner",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Landscape Banner",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            bannerPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .height(30.dp)
+                                            .testTag("pinned_upload_banner_btn")
+                                    ) {
+                                        Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Upload", fontSize = 10.sp)
+                                    }
+                                    if (customBannerPath.isNotBlank()) {
+                                        IconButton(
+                                            onClick = { customBannerPath = "" },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Refresh,
+                                                contentDescription = "Reset custom banner",
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Platform selector: GeForce NOW, Xbox Cloud (xCloud), Steam Link
+                    Text(
+                        text = "PLAY ON PLATFORM",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PinnedGamePlatform.entries.forEach { platform ->
+                            val isSelected = selectedPlatform == platform
+                            val pAccent = Color(platform.accentHex)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) pAccent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) pAccent else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        selectedPlatform = platform
+                                        selectedAccentHex = platform.accentHex
+                                    }
+                                    .testTag("pinned_platform_${platform.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(pAccent.copy(alpha = 0.2f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = platformIcon(platform),
+                                            contentDescription = null,
+                                            tint = pAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = platform.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = platform.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = pAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Control Layout selector
+                    Text(
+                        text = "AUTO-LOAD CONTROL LAYOUT",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        profiles.forEach { profile ->
+                            FilterChip(
+                                selected = selectedProfileId == profile.id,
+                                onClick = { selectedProfileId = profile.id },
+                                label = { Text(profile.name, fontSize = 11.sp, maxLines = 1) }
+                            )
+                        }
+                    }
+
+                    // Freestyle filter & Region (shown for Web Play platforms)
+                    if (selectedPlatform != PinnedGamePlatform.STEAM_LINK) {
+                        Text(
+                            text = "FREESTYLE FILTER SLOT",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedFilterSlot == 0,
+                                onClick = { selectedFilterSlot = 0 },
+                                label = { Text("Off", fontSize = 11.sp) }
+                            )
+                            (1..3).forEach { slot ->
+                                val slotName = filterState.styles.getOrNull(slot - 1)?.name ?: "Style $slot"
+                                FilterChip(
+                                    selected = selectedFilterSlot == slot,
+                                    onClick = { selectedFilterSlot = slot },
+                                    label = { Text(slotName, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "REGION BYPASS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(GfnRegionPreset.entries) { region ->
+                                FilterChip(
+                                    selected = selectedRegion == region,
+                                    onClick = { selectedRegion = region },
+                                    label = {
+                                        Text(
+                                            if (region == GfnRegionPreset.OFF) "Local" else region.shortCode,
+                                            fontSize = 11.sp
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = TacticalCyan.copy(alpha = 0.22f),
+                                        selectedLabelColor = TacticalCyan
+                                    )
                                 )
                             }
                         }
                     }
                 }
-
-                OutlinedTextField(
-                    value = customUrl,
-                    onValueChange = { customUrl = it },
-                    label = { Text("Direct GeForce NOW URL (Optional)") },
-                    placeholder = { Text("https://play.geforcenow.com/...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    val cleanTitle = title.trim().ifEmpty { "GeForce NOW Game" }
-                    onSave(
-                        initialGame.copy(
-                            title = cleanTitle,
-                            profileId = selectedProfileId,
-                            filterSlot = selectedFilterSlot,
-                            regionPreset = selectedRegion,
-                            accentHex = selectedAccentHex,
-                            customLaunchUrl = customUrl.trim()
-                        )
-                    )
-                },
-                modifier = Modifier.testTag("pinned_editor_save_button")
-            ) {
-                Text(if (isNew) "Pin Game" else "Save")
+            if (step == 1) {
+                Button(
+                    onClick = {
+                        val cleanTitle = selectedTitle.trim()
+                        if (cleanTitle.isNotEmpty()) {
+                            onSave(
+                                PinnedGame(
+                                    id = draftGameId,
+                                    title = cleanTitle,
+                                    profileId = selectedProfileId,
+                                    filterSlot = selectedFilterSlot,
+                                    regionPreset = selectedRegion,
+                                    accentHex = selectedAccentHex,
+                                    customLaunchUrl = existing?.customLaunchUrl ?: "",
+                                    lastPlayedAtMs = existing?.lastPlayedAtMs ?: 0L,
+                                    platform = selectedPlatform,
+                                    coverImageUrl = selectedCoverUrl,
+                                    logoImageUrl = selectedLogoUrl,
+                                    customLogoPath = customLogoPath,
+                                    customBannerPath = customBannerPath
+                                )
+                            )
+                        }
+                    },
+                    enabled = selectedTitle.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(selectedPlatform.accentHex),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("pinned_game_save_btn")
+                ) {
+                    Text(if (isEditing) "Save Changes" else "Pin Game")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (onDelete != null) {
+                    TextButton(
+                        onClick = onDelete,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Remove")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         }
     )
+}
+
+@Composable
+private fun GameSearchResultRow(
+    candidate: GameSearchCandidate,
+    onSelect: () -> Unit
+) {
+    val accent = Color(candidate.accentHex)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .clickable(onClick = onSelect)
+            .testTag("game_search_item_${candidate.id}")
+    ) {
+        Row(
+            modifier = Modifier.padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (candidate.coverImageUrl.isNotBlank()) {
+                AsyncImage(
+                    model = candidate.coverImageUrl,
+                    contentDescription = candidate.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 80.dp, height = 46.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(width = 80.dp, height = 46.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(accent.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Gamepad,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = candidate.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = candidate.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = "Select game",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
 }

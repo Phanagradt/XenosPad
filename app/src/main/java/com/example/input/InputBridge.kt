@@ -9,10 +9,16 @@ import com.example.model.InputBinding
 import com.example.model.StickState
 import com.example.model.TargetPlatformMode
 import com.example.model.TelemetryEvent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -110,6 +116,8 @@ object InputBridge {
     private val activeOverlayTouchCount = AtomicInteger(0)
     private var lastSwipeTelemetryMs = 0L
     private var lastGyroTelemetryMs = 0L
+    private val releaseFireScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val activeReleaseFireJobs = ConcurrentHashMap<String, Job>()
 
     private sealed interface PendingPointerAction {
         data object LeftTap : PendingPointerAction
@@ -313,6 +321,50 @@ object InputBridge {
             sendKeyToSink(binding.primaryKeyCode, KeyEvent.ACTION_UP, 0, binding.domain)
         }
     }
+
+    /**
+     * Executes Hold-to-Aim / Release-to-Fire on finger release:
+     * Fires [fireBinding] while [aimBinding] is still held so scoped/ADS accuracy is preserved,
+     * holds the fire pulse for [pulseMs], then releases [fireBinding] followed by [aimBinding].
+     */
+    fun triggerReleaseFireAndEndAim(
+        controlId: String,
+        sourceLabel: String,
+        aimBinding: InputBinding,
+        fireBinding: InputBinding,
+        pulseMs: Long = 90L
+    ) {
+        activeReleaseFireJobs.remove(controlId)?.cancel()
+        val safePulseMs = pulseMs.coerceIn(35L, 260L)
+        val job = releaseFireScope.launch {
+            dispatchBindingAction("$sourceLabel (Fire)", fireBinding, isDown = true, actionOverride = "REL_FIRE_DOWN")
+            delay(safePulseMs)
+            dispatchBindingAction("$sourceLabel (Fire)", fireBinding, isDown = false, actionOverride = "REL_FIRE_UP")
+            delay(18L)
+            releaseControl(controlId, sourceLabel, aimBinding)
+            activeReleaseFireJobs.remove(controlId)
+        }
+        activeReleaseFireJobs[controlId] = job
+    }
+
+    fun defaultReleaseFireBindingFor(aimBinding: InputBinding): InputBinding =
+        if (aimBinding.domain == BindingDomain.CONTROLLER) {
+            InputBinding(
+                id = "btn_rt",
+                domain = BindingDomain.CONTROLLER,
+                primaryKeyCode = KeyEvent.KEYCODE_BUTTON_R2,
+                codeLabel = "RT",
+                commandTitle = "Right Trigger (Fire)"
+            )
+        } else {
+            InputBinding(
+                id = "mouse_left",
+                domain = BindingDomain.MOUSE,
+                primaryKeyCode = KeyEvent.KEYCODE_BUTTON_1,
+                codeLabel = "LMB",
+                commandTitle = "Left Mouse Click (Fire)"
+            )
+        }
 
     @Volatile
     private var lastOverlayRightStickSwipeMs: Long = 0L
@@ -693,6 +745,8 @@ object InputBridge {
     }
 
     fun releaseAll() {
+        activeReleaseFireJobs.values.forEach { it.cancel() }
+        activeReleaseFireJobs.clear()
         pendingPointerAction = null
         activeOverlayTouchCount.set(0)
         activeAdsControlIds.clear()

@@ -86,6 +86,8 @@ import com.example.model.PinnedGame
 import com.example.model.WebStreamQualityConfig
 import com.example.ui.SystemReadiness
 import com.example.ui.components.NintendoJoyConMark
+import com.example.ui.components.PinnedGameEditorDialog
+import com.example.ui.components.PinnedGameLogoArt
 import com.example.ui.components.SwitchThemePalette
 import com.example.ui.components.switchPaletteFor
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -101,6 +103,7 @@ private data class SwitchSoftwareTile(
     val icon: ImageVector,
     val useHeroArtwork: Boolean = false,
     val isEmptySlot: Boolean = false,
+    val pinnedGame: PinnedGame? = null,
     val onLaunch: () -> Unit
 )
 
@@ -170,6 +173,7 @@ fun NintendoSwitchHomeScreen(
     var focusedDockIndex by remember { mutableIntStateOf(0) }
     var focusInDock by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
+    var editingPinnedGame by remember { mutableStateOf<PinnedGame?>(null) }
 
     val softwareTiles = remember(
         webPlayerConfig.regionPreset,
@@ -238,10 +242,11 @@ fun NintendoSwitchHomeScreen(
                     SwitchSoftwareTile(
                         id = "sw_pin_${pinned.id}",
                         title = pinned.title,
-                        subtitle = "Pinned · ${pinned.regionPreset.shortCode}",
-                        badge = "GAME",
+                        subtitle = "${pinned.platform.shortLabel} · ${pinned.regionPreset.shortCode}",
+                        badge = pinned.platform.shortLabel.uppercase(),
                         gradient = grad,
                         icon = Icons.Default.SportsEsports,
+                        pinnedGame = pinned,
                         onLaunch = { onLaunchPinnedGame(pinned) }
                     )
                 )
@@ -426,20 +431,54 @@ fun NintendoSwitchHomeScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Surface(
-                        color = palette.focusCyan,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .clickable(onClick = focusedTile.onLaunch)
-                            .testTag("switch_launch_focused_btn")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (focusedTile.isEmptySlot) "+ Pin" else "Start",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                        )
+                        focusedTile.pinnedGame?.let { pinnedTarget ->
+                            Surface(
+                                color = palette.tileSurface,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .border(1.dp, palette.dividerColor, RoundedCornerShape(18.dp))
+                                    .clickable { editingPinnedGame = pinnedTarget }
+                                    .testTag("switch_edit_pinned_btn")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit game artwork",
+                                        tint = palette.primaryText,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Edit",
+                                        color = palette.primaryText,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            color = palette.focusCyan,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .clickable(onClick = focusedTile.onLaunch)
+                                .testTag("switch_launch_focused_btn")
+                        ) {
+                            Text(
+                                text = if (focusedTile.isEmptySlot) "+ Pin" else "Start",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
 
@@ -733,15 +772,32 @@ fun NintendoSwitchHomeScreen(
     }
 
     if (showPinDialog) {
-        SwitchPinGameDialog(
+        PinnedGameEditorDialog(
+            existing = null,
             profiles = allProfiles,
-            defaultProfileId = activeProfile?.id ?: allProfiles.firstOrNull()?.id.orEmpty(),
+            filterState = filterState,
             defaultRegion = webPlayerConfig.regionPreset,
             onDismiss = { showPinDialog = false },
             onSave = { pinned ->
                 onSavePinnedGame(pinned)
                 showPinDialog = false
-            }
+            },
+            onDelete = null
+        )
+    }
+
+    editingPinnedGame?.let { target ->
+        PinnedGameEditorDialog(
+            existing = target,
+            profiles = allProfiles,
+            filterState = filterState,
+            defaultRegion = webPlayerConfig.regionPreset,
+            onDismiss = { editingPinnedGame = null },
+            onSave = { updated ->
+                onSavePinnedGame(updated)
+                editingPinnedGame = null
+            },
+            onDelete = null
         )
     }
 }
@@ -804,12 +860,20 @@ private fun SwitchSquareSoftwareTile(
                 }
             }
         } else {
+            val hasPinnedLogo = tile.pinnedGame?.resolvedLogoModel() != null
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Brush.linearGradient(tile.gradient))
             )
-            if (tile.useHeroArtwork) {
+            if (tile.pinnedGame != null && hasPinnedLogo) {
+                PinnedGameLogoArt(
+                    game = tile.pinnedGame,
+                    fallbackIcon = tile.icon,
+                    logoPadding = 14.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (tile.useHeroArtwork) {
                 Image(
                     painter = painterResource(id = R.drawable.img_hero_cockpit),
                     contentDescription = null,
@@ -825,7 +889,7 @@ private fun SwitchSquareSoftwareTile(
                         Brush.verticalGradient(
                             listOf(
                                 Color.Transparent,
-                                Color(0x40000000),
+                                Color(if (hasPinnedLogo) 0x18000000 else 0x40000000),
                                 Color(0xCC0A0D12)
                             )
                         )
@@ -849,15 +913,17 @@ private fun SwitchSquareSoftwareTile(
                     )
                 }
             }
-            Icon(
-                imageVector = tile.icon,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.94f),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 16.dp)
-                    .size(44.dp)
-            )
+            if (!hasPinnedLogo) {
+                Icon(
+                    imageVector = tile.icon,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.94f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(bottom = 16.dp)
+                        .size(44.dp)
+                )
+            }
             Text(
                 text = tile.title,
                 color = Color.White,

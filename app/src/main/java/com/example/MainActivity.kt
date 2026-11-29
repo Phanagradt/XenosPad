@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -85,6 +86,7 @@ import com.example.service.OverlayControllerService
 import com.example.service.ScreenCaptureService
 import com.example.model.AppPlatformTheme
 import com.example.model.PcStreamClient
+import com.example.model.PinnedGamePlatform
 import com.example.ui.NexusViewModel
 import com.example.ui.components.EpicBorderColor
 import com.example.ui.components.EpicLauncherSidebarContent
@@ -99,13 +101,16 @@ import com.example.ui.components.SteamBigPictureLeftMenuOverlay
 import com.example.ui.components.SteamQuickAccessMenuOverlay
 import com.example.ui.components.WhatsNewDialog
 import com.example.ui.components.XboxGuideOverlay
+import com.example.model.NotificationType
 import com.example.ui.screens.AdminPanelScreen
+import com.example.ui.screens.AppThemeMakerScreen
 import com.example.ui.screens.ButtonThemeCreatorScreen
 import com.example.ui.screens.CockpitScreen
 import com.example.ui.screens.CommunityHubScreen
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.GameFilterScreen
 import com.example.ui.screens.LayoutEditorScreen
+import com.example.ui.screens.NotificationsInboxScreen
 import com.example.ui.screens.OnboardingSetupScreen
 import com.example.ui.screens.PlatformStoreScreen
 import com.example.ui.screens.ProfilesScreen
@@ -127,14 +132,16 @@ object NexusRoutes {
     const val SANDBOX = "sandbox"
     const val SETUP = "setup"
     const val EDITOR = "editor/{profileId}"
-    const val WORKSHOP = "workshop/{tab}"
+    const val WORKSHOP = "workshop/{tab}?subTab={subTab}"
     const val THEME_CREATOR = "theme_creator?themeId={themeId}"
+    const val APP_THEME_MAKER = "app_theme_maker"
+    const val NOTIFICATIONS = "notifications"
     const val USER_PROFILE = "user_profile/{userId}"
     const val ADMIN_PANEL = "admin_panel"
     const val STEAM_LINK = "steam_link"
 
     fun editor(profileId: String): String = "editor/$profileId"
-    fun workshop(tab: Int = 0): String = "workshop/$tab"
+    fun workshop(tab: Int = 0, subTab: Int = 0): String = "workshop/$tab?subTab=$subTab"
     fun themeCreator(themeId: String? = null): String =
         if (themeId.isNullOrBlank()) "theme_creator" else "theme_creator?themeId=$themeId"
     fun userProfile(userId: String): String = "user_profile/$userId"
@@ -162,7 +169,8 @@ class MainActivity : ComponentActivity() {
                     colorSchemeConfig = settings.colorScheme,
                     fontConfig = settings.fontConfig,
                     platformTheme = settings.platformTheme,
-                    nintendoSwitchDarkMode = settings.nintendoSwitchDarkMode
+                    nintendoSwitchDarkMode = settings.nintendoSwitchDarkMode,
+                    customAppTheme = settings.activeCustomAppTheme
                 ) {
                     NexusPadAppShell(
                         activity = this@MainActivity,
@@ -279,6 +287,17 @@ private fun NexusPadAppShell(
     val viewedProfilePosts by viewModel.viewedProfilePosts.collectAsStateWithLifecycle()
     val isCommunityLoading by viewModel.isCommunityLoading.collectAsStateWithLifecycle()
     val isPublishingTheme by viewModel.isPublishingTheme.collectAsStateWithLifecycle()
+    val workshopLayouts by viewModel.workshopLayouts.collectAsStateWithLifecycle()
+    val likedWorkshopLayoutIds by viewModel.likedWorkshopLayoutIds.collectAsStateWithLifecycle()
+    val isLayoutWorkshopLoading by viewModel.isLayoutWorkshopLoading.collectAsStateWithLifecycle()
+    val isPublishingLayout by viewModel.isPublishingLayout.collectAsStateWithLifecycle()
+    val workshopAppThemes by viewModel.workshopAppThemes.collectAsStateWithLifecycle()
+    val likedAppThemeIds by viewModel.likedAppThemeIds.collectAsStateWithLifecycle()
+    val isAppThemeWorkshopLoading by viewModel.isAppThemeWorkshopLoading.collectAsStateWithLifecycle()
+    val isPublishingAppTheme by viewModel.isPublishingAppTheme.collectAsStateWithLifecycle()
+    val myFollowingUids by viewModel.myFollowingUids.collectAsStateWithLifecycle()
+    val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+    val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
     val cosmeticItems by viewModel.cosmeticItems.collectAsStateWithLifecycle()
     val myOwnedCosmeticIds by viewModel.myOwnedCosmeticIds.collectAsStateWithLifecycle()
     val adminSearchResults by viewModel.adminSearchResults.collectAsStateWithLifecycle()
@@ -463,7 +482,9 @@ private fun NexusPadAppShell(
         currentRoute?.startsWith("theme_creator") == true ||
         currentRoute?.startsWith("user_profile/") == true ||
         currentRoute == NexusRoutes.ADMIN_PANEL ||
-        currentRoute == NexusRoutes.STEAM_LINK
+        currentRoute == NexusRoutes.STEAM_LINK ||
+        currentRoute == NexusRoutes.APP_THEME_MAKER ||
+        currentRoute == NexusRoutes.NOTIFICATIONS
 
     val navigatePrimaryTab: (String) -> Unit = { route ->
         navController.navigate(route) {
@@ -522,7 +543,7 @@ private fun NexusPadAppShell(
                         displayName = topBarDisplayName,
                         onOpenAdminPanel = { navController.navigate(NexusRoutes.ADMIN_PANEL) },
                         onOpenWorkshop = { navController.navigate(NexusRoutes.workshop(0)) },
-                        onOpenProfile = { navController.navigate(NexusRoutes.workshop(2)) },
+                        onOpenProfile = { navController.navigate(NexusRoutes.workshop(3)) },
                         onOpenStore = if (settings.platformTheme.hasLiveGfnStore) {
                             { navigatePrimaryTab(NexusRoutes.STORE) }
                         } else {
@@ -552,7 +573,9 @@ private fun NexusPadAppShell(
                         onOpenPublicProfile = { uid -> navController.navigate(NexusRoutes.userProfile(uid)) },
                         onToggleNintendoSwitchDarkMode = {
                             viewModel.setNintendoSwitchDarkMode(!settings.nintendoSwitchDarkMode)
-                        }
+                        },
+                        unreadNotificationCount = unreadNotificationsCount,
+                        onOpenNotifications = { navController.navigate(NexusRoutes.NOTIFICATIONS) }
                     )
                 }
             },
@@ -656,7 +679,7 @@ private fun NexusPadAppShell(
                         isPrimaryAdmin = isPrimaryAdmin,
                         onNavigateRoute = navigatePrimaryTab,
                         onOpenWorkshop = { navController.navigate(NexusRoutes.workshop(0)) },
-                        onOpenProfile = { navController.navigate(NexusRoutes.workshop(2)) },
+                        onOpenProfile = { navController.navigate(NexusRoutes.workshop(3)) },
                         onOpenAdminPanel = { navController.navigate(NexusRoutes.ADMIN_PANEL) },
                         onExitEpicTheme = { viewModel.setPlatformTheme(AppPlatformTheme.XENOS_DEFAULT) },
                         modifier = Modifier
@@ -685,7 +708,7 @@ private fun NexusPadAppShell(
                                 icon = {
                                     if (tab.route == NexusRoutes.SETUP && hasUpdateBadge) {
                                         BadgedBox(
-                                            badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) }
+                                            badge = { Badge(containerColor = Color(0xFFFF3B30)) }
                                         ) {
                                             Icon(
                                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -735,7 +758,23 @@ private fun NexusPadAppShell(
                                 },
                                 onLaunchPinnedGame = { pinned ->
                                     viewModel.prepareLaunchPinnedGame(pinned) { launchUrl ->
-                                        XenosWebPlayerActivity.launch(context, launchUrl)
+                                        when (pinned.platform) {
+                                            PinnedGamePlatform.GEFORCE_NOW -> {
+                                                XenosWebPlayerActivity.launch(context, launchUrl)
+                                            }
+                                            PinnedGamePlatform.XBOX_CLOUD -> {
+                                                XenosWebPlayerActivity.launchXboxCloud(context)
+                                            }
+                                            PinnedGamePlatform.STEAM_LINK -> {
+                                                if (!isOverlayRunning && SystemIntegrations.canDrawOverlays(context)) {
+                                                    OverlayControllerService.start(context)
+                                                }
+                                                val launched = SystemIntegrations.launchSteamLinkOrStore(context)
+                                                if (!launched) {
+                                                    viewModel.showMessage("Steam Link not installed — opening Play Store")
+                                                }
+                                            }
+                                        }
                                     }
                                 },
                                 onSavePinnedGame = viewModel::savePinnedGame,
@@ -795,7 +834,7 @@ private fun NexusPadAppShell(
                                 myProfile = myPublicProfile,
                                 displayName = topBarDisplayName,
                                 onSignIn = { viewModel.signInForCloudSave(activity) },
-                                onOpenMyProfile = { navController.navigate(NexusRoutes.workshop(2)) },
+                                onOpenMyProfile = { navController.navigate(NexusRoutes.workshop(3)) },
                                 onOpenPublicProfile = { uid -> navController.navigate(NexusRoutes.userProfile(uid)) },
                                 onOpenProfiles = { navigatePrimaryTab(NexusRoutes.PROFILES) },
                                 xboxSelectTrigger = xboxSelectTrigger,
@@ -806,7 +845,9 @@ private fun NexusPadAppShell(
                                 onOpenSwitchQuickMenu = { showSwitchQuickMenu = true },
                                 switchSelectTrigger = switchSelectTrigger,
                                 savedPcHostsCount = settings.savedPcHosts.size,
-                                onOpenSteamLink = { navController.navigate(NexusRoutes.STEAM_LINK) }
+                                onOpenSteamLink = { navController.navigate(NexusRoutes.STEAM_LINK) },
+                                onOpenShop = { navController.navigate(NexusRoutes.workshop(1)) },
+                                onOpenAppThemeMaker = { navController.navigate(NexusRoutes.APP_THEME_MAKER) }
                             )
                         }
 
@@ -829,6 +870,10 @@ private fun NexusPadAppShell(
                                 cloudUser = cloudUser,
                                 cloudSyncState = cloudSyncState,
                                 shareCodeState = shareCodeState,
+                                workshopLayouts = workshopLayouts,
+                                likedWorkshopLayoutIds = likedWorkshopLayoutIds,
+                                isLayoutWorkshopLoading = isLayoutWorkshopLoading,
+                                isPublishingLayout = isPublishingLayout,
                                 onCloudSignIn = { viewModel.signInForCloudSave(activity) },
                                 onCloudSyncNow = viewModel::backupAllLayoutsToCloud,
                                 onCreateShareCode = viewModel::createShareCodeForProfile,
@@ -858,7 +903,16 @@ private fun NexusPadAppShell(
                                         .trim('_')
                                         .ifEmpty { "nexuspad_profile" }
                                     exportLauncher.launch("$safeFileName.json")
-                                }
+                                },
+                                onRefreshLayoutWorkshop = viewModel::refreshLayoutWorkshop,
+                                onPublishLayoutToWorkshop = { profile, desc, onDone ->
+                                    viewModel.publishLayoutToWorkshop(profile, desc, onDone)
+                                },
+                                onDownloadWorkshopLayout = { item ->
+                                    viewModel.downloadWorkshopLayout(item, activateImmediately = true)
+                                },
+                                onToggleLikeWorkshopLayout = viewModel::toggleLikeWorkshopLayout,
+                                onDeleteWorkshopLayout = viewModel::deleteWorkshopLayout
                             )
                         }
 
@@ -1070,11 +1124,16 @@ private fun NexusPadAppShell(
 
                         composable(
                             route = NexusRoutes.WORKSHOP,
-                            arguments = listOf(navArgument("tab") { type = NavType.IntType; defaultValue = 0 })
+                            arguments = listOf(
+                                navArgument("tab") { type = NavType.IntType; defaultValue = 0 },
+                                navArgument("subTab") { type = NavType.IntType; defaultValue = 0 }
+                            )
                         ) { backStackEntry ->
                             val initialTab = backStackEntry.arguments?.getInt("tab") ?: 0
+                            val initialSubTab = backStackEntry.arguments?.getInt("subTab") ?: 0
                             CommunityHubScreen(
                                 initialTab = initialTab,
+                                initialWorkshopSubTab = initialSubTab,
                                 cloudUser = cloudUser,
                                 myProfile = myPublicProfile,
                                 localThemes = localButtonThemes,
@@ -1135,7 +1194,35 @@ private fun NexusPadAppShell(
                                 onOpenPublicProfile = { uid ->
                                     navController.navigate(NexusRoutes.userProfile(uid))
                                 },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                workshopAppThemes = workshopAppThemes,
+                                savedCustomAppThemes = settings.savedCustomAppThemes,
+                                activeCustomAppTheme = settings.activeCustomAppTheme,
+                                likedAppThemeIds = likedAppThemeIds,
+                                isAppThemeWorkshopLoading = isAppThemeWorkshopLoading,
+                                onOpenAppThemeMaker = { navController.navigate(NexusRoutes.APP_THEME_MAKER) },
+                                onApplyCustomAppTheme = viewModel::applyCustomAppTheme,
+                                onDownloadWorkshopAppTheme = viewModel::downloadAndApplyWorkshopAppTheme,
+                                onToggleLikeWorkshopAppTheme = viewModel::toggleLikeWorkshopAppTheme,
+                                onDeleteWorkshopAppTheme = viewModel::deleteWorkshopAppTheme,
+                                localProfiles = profiles,
+                                workshopLayouts = workshopLayouts,
+                                likedWorkshopLayoutIds = likedWorkshopLayoutIds,
+                                isLayoutWorkshopLoading = isLayoutWorkshopLoading,
+                                isPublishingLayout = isPublishingLayout,
+                                onRefreshLayoutWorkshop = viewModel::refreshLayoutWorkshop,
+                                onPublishLayoutToWorkshop = { profile, desc, onDone ->
+                                    viewModel.publishLayoutToWorkshop(profile, desc, onDone)
+                                },
+                                onDownloadWorkshopLayout = { item ->
+                                    viewModel.downloadWorkshopLayout(item, activateImmediately = true)
+                                },
+                                onToggleLikeWorkshopLayout = viewModel::toggleLikeWorkshopLayout,
+                                onDeleteWorkshopLayout = viewModel::deleteWorkshopLayout,
+                                myFollowingUids = myFollowingUids,
+                                onToggleFollowCreator = viewModel::toggleFollowCreator,
+                                unreadNotificationCount = unreadNotificationsCount,
+                                onOpenNotifications = { navController.navigate(NexusRoutes.NOTIFICATIONS) }
                             )
                         }
 
@@ -1218,7 +1305,59 @@ private fun NexusPadAppShell(
                                 onLoadPostComments = viewModel::loadPostComments,
                                 onAddPostComment = viewModel::addPostComment,
                                 onDeletePostComment = viewModel::deletePostComment,
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                isFollowing = uid in myFollowingUids,
+                                onToggleFollow = {
+                                    viewModel.toggleFollowCreator(
+                                        creatorUid = uid,
+                                        creatorName = viewedPublicProfile?.username ?: "Creator"
+                                    )
+                                }
+                            )
+                        }
+
+                        composable(NexusRoutes.APP_THEME_MAKER) {
+                            AppThemeMakerScreen(
+                                initialConfig = settings.activeCustomAppTheme,
+                                isSignedIn = cloudUser != null,
+                                isPublishing = isPublishingAppTheme,
+                                onBack = { navController.popBackStack() },
+                                onApplyLocally = { cfg ->
+                                    viewModel.applyCustomAppTheme(cfg)
+                                },
+                                onResetDefault = {
+                                    viewModel.applyCustomAppTheme(null)
+                                },
+                                onUploadToWorkshop = { cfg ->
+                                    viewModel.publishCustomAppTheme(cfg) {
+                                        navController.popBackStack()
+                                    }
+                                }
+                            )
+                        }
+
+                        composable(NexusRoutes.NOTIFICATIONS) {
+                            NotificationsInboxScreen(
+                                notifications = notifications,
+                                isSignedIn = cloudUser != null,
+                                onBack = { navController.popBackStack() },
+                                onRefresh = viewModel::refreshSocialAndNotifications,
+                                onMarkRead = viewModel::markNotificationRead,
+                                onMarkAllRead = viewModel::markAllNotificationsRead,
+                                onDeleteNotification = viewModel::deleteNotification,
+                                onOpenCreatorProfile = { creatorUid ->
+                                    navController.navigate(NexusRoutes.userProfile(creatorUid))
+                                },
+                                onOpenWorkshopTarget = { notifType ->
+                                    val route = when (notifType) {
+                                        NotificationType.NEW_BUTTON_THEME -> NexusRoutes.workshop(tab = 0, subTab = 0)
+                                        NotificationType.NEW_APP_THEME -> NexusRoutes.workshop(tab = 0, subTab = 1)
+                                        NotificationType.NEW_LAYOUT -> NexusRoutes.workshop(tab = 0, subTab = 2)
+                                        NotificationType.NEW_POST -> NexusRoutes.workshop(tab = 2, subTab = 0)
+                                        NotificationType.NEW_FOLLOWER -> NexusRoutes.workshop(tab = 3, subTab = 0)
+                                    }
+                                    navController.navigate(route)
+                                }
                             )
                         }
 
@@ -1305,7 +1444,7 @@ private fun NexusPadAppShell(
                 isPrimaryAdmin = isPrimaryAdmin,
                 onNavigateRoute = navigatePrimaryTab,
                 onOpenWorkshop = { navController.navigate(NexusRoutes.workshop(0)) },
-                onOpenProfile = { navController.navigate(NexusRoutes.workshop(2)) },
+                onOpenProfile = { navController.navigate(NexusRoutes.workshop(3)) },
                 onOpenAdminPanel = { navController.navigate(NexusRoutes.ADMIN_PANEL) },
                 onExitBigPicture = { viewModel.setPlatformTheme(AppPlatformTheme.XENOS_DEFAULT) },
                 onDismiss = { showSteamMenu = false },
@@ -1344,7 +1483,7 @@ private fun NexusPadAppShell(
                 isPrimaryAdmin = isPrimaryAdmin,
                 onNavigateRoute = navigatePrimaryTab,
                 onOpenWorkshop = { navController.navigate(NexusRoutes.workshop(0)) },
-                onOpenProfile = { navController.navigate(NexusRoutes.workshop(2)) },
+                onOpenProfile = { navController.navigate(NexusRoutes.workshop(3)) },
                 onOpenAdminPanel = { navController.navigate(NexusRoutes.ADMIN_PANEL) },
                 onExitEpicTheme = { viewModel.setPlatformTheme(AppPlatformTheme.XENOS_DEFAULT) },
                 onDismiss = { showEpicLeftDrawer = false }
@@ -1363,7 +1502,7 @@ private fun NexusPadAppShell(
                 onSignIn = { viewModel.signInForCloudSave(activity) },
                 onOpenMyProfile = {
                     showEpicSocialDrawer = false
-                    navController.navigate(NexusRoutes.workshop(2))
+                    navController.navigate(NexusRoutes.workshop(3))
                 },
                 onOpenWorkshop = {
                     showEpicSocialDrawer = false
@@ -1408,7 +1547,7 @@ private fun NexusPadAppShell(
                 onVibrationModeChange = viewModel::setVibrationMode,
                 onSignIn = { viewModel.signInForCloudSave(activity) },
                 onOpenWorkshop = { navController.navigate(NexusRoutes.workshop(0)) },
-                onOpenProfile = { navController.navigate(NexusRoutes.workshop(2)) },
+                onOpenProfile = { navController.navigate(NexusRoutes.workshop(3)) },
                 onOpenPublicProfile = { uid -> navController.navigate(NexusRoutes.userProfile(uid)) },
                 onOpenAdminPanel = { navController.navigate(NexusRoutes.ADMIN_PANEL) },
                 onSwitchTheme = viewModel::setPlatformTheme,
@@ -1443,7 +1582,7 @@ private fun NexusPadAppShell(
                 },
                 onVibrationModeChange = viewModel::setVibrationMode,
                 onOpenWorkshop = { navController.navigate(NexusRoutes.workshop(0)) },
-                onOpenProfile = { navController.navigate(NexusRoutes.workshop(2)) },
+                onOpenProfile = { navController.navigate(NexusRoutes.workshop(3)) },
                 onOpenAdminPanel = { navController.navigate(NexusRoutes.ADMIN_PANEL) },
                 onSwitchTheme = viewModel::setPlatformTheme,
                 onDismiss = { showPs5ControlCenter = false }
@@ -1478,7 +1617,7 @@ private fun NexusPadAppShell(
                 },
                 onVibrationModeChange = viewModel::setVibrationMode,
                 onOpenWorkshop = { navController.navigate(NexusRoutes.workshop(0)) },
-                onOpenProfile = { navController.navigate(NexusRoutes.workshop(2)) },
+                onOpenProfile = { navController.navigate(NexusRoutes.workshop(3)) },
                 onOpenAdminPanel = { navController.navigate(NexusRoutes.ADMIN_PANEL) },
                 onSwitchTheme = viewModel::setPlatformTheme,
                 onDismiss = { showSwitchQuickMenu = false }

@@ -75,7 +75,9 @@ import com.example.model.LocalNexusStrings
 import com.example.model.StickState
 import com.example.model.TelemetryEvent
 import com.example.ui.components.CrosshairOverlayCanvas
+import com.example.ui.components.PlatformFeatureHeader
 import com.example.ui.components.PositionedVirtualControl
+import com.example.ui.components.rememberPlatformFeaturePalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -126,53 +128,42 @@ fun TestArenaScreen(
         }
     }
 
+    val palette = rememberPlatformFeaturePalette()
+
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(palette.pageBrush)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Top control bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.sandboxTitle,
-                    style = MaterialTheme.typography.titleLarge
-                )
-                Text(
-                    text = activeProfile?.let { "${it.name} • ${it.controls.size} ${strings.commonControlsSuffix}" }
-                        ?: strings.sandboxNoProfile,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlatformFeatureHeader(
+            title = strings.sandboxTitle,
+            subtitle = activeProfile?.let { "${it.name} • ${it.controls.size} ${strings.commonControlsSuffix}" }
+                ?: strings.sandboxNoProfile,
+            icon = Icons.Default.Gamepad,
+            trailing = {
                 activeProfile?.let { profile ->
-                    OutlinedButton(
+                    IconButton(
                         onClick = { onEditProfile(profile.id) },
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("sandbox_edit_button")
+                        modifier = Modifier.testTag("sandbox_edit_button")
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.commonEdit)
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = strings.commonEdit,
+                            tint = palette.textPrimary
+                        )
                     }
                 }
                 Button(
                     onClick = onToggleOverlay,
+                    shape = palette.pillShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isOverlayRunning) MacroCoral else primary,
-                        contentColor = if (isOverlayRunning) Color.White else MaterialTheme.colorScheme.onPrimary
+                        containerColor = if (isOverlayRunning) MacroCoral else palette.accent,
+                        contentColor = if (isOverlayRunning) Color.White else palette.onAccent
                     ),
                     modifier = Modifier
-                        .height(48.dp)
+                        .height(44.dp)
                         .testTag("sandbox_overlay_button")
                 ) {
                     Icon(
@@ -184,7 +175,7 @@ fun TestArenaScreen(
                     Text(if (isOverlayRunning) strings.commonStop else strings.commonOverlay)
                 }
             }
-        }
+        )
 
         // Quick profile switcher + Custom Background picker chips
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -59,7 +59,10 @@ service cloud.firestore {
              (!('verifiedRole' in data) || data.verifiedRole is bool) &&
              isOptionalId(data, 'equippedFrameId') &&
              isOptionalId(data, 'equippedNameTagId') &&
-             isOptionalId(data, 'equippedVerificationIconId');
+             isOptionalId(data, 'equippedBannerId') &&
+             isOptionalId(data, 'equippedVerificationIconId') &&
+             (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0)) &&
+             (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0));
     }
 
     function isValidOwnedEquip(userId, key) {
@@ -78,7 +81,7 @@ service cloud.firestore {
     function isValidCosmeticItem(data) {
       return data.name is string && data.name.size() >= 1 && data.name.size() <= 50 &&
              data.description is string && data.description.size() <= 220 &&
-             data.type in ['FRAME', 'NAME_TAG', 'VERIFICATION_ICON'] &&
+             data.type in ['FRAME', 'NAME_TAG', 'BANNER', 'VERIFICATION_ICON'] &&
              data.availability in ['FREE_SHOP', 'EXCLUSIVE'] &&
              data.primaryColorHex is int &&
              data.secondaryColorHex is int &&
@@ -175,12 +178,63 @@ service cloud.firestore {
              data.commentsCount is int && data.commentsCount >= 0;
     }
 
+    function isValidWorkshopLayout(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             isOptionalBase64(data, 'authorAvatarBase64', 70000) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.gameTitle is string && data.gameTitle.size() >= 1 && data.gameTitle.size() <= 100 &&
+             data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 32 &&
+             data.description is string && data.description.size() <= 400 &&
+             data.globalOpacity is number && data.globalOpacity >= 0.2 && data.globalOpacity <= 1.0 &&
+             data.gridSnap is bool &&
+             data.controls is list && data.controls.size() <= 40 &&
+             (data.controls.size() == 0 || data.controls[0] is map) &&
+             data.published is bool &&
+             data.likesCount is int && data.likesCount >= 0 &&
+             data.downloadsCount is int && data.downloadsCount >= 0;
+    }
+
     function isSingleCounterDelta(field, allowDecrement) {
       let diff = incoming()[field] - existing()[field];
       return incoming().diff(existing()).affectedKeys().hasOnly([field]) &&
              incoming()[field] is int &&
              incoming()[field] >= 0 &&
              (diff == 1 || (allowDecrement && diff == -1));
+    }
+
+    function isOptionalCounterDelta(field, allowDecrement) {
+      let prev = (field in existing() && existing()[field] is int) ? existing()[field] : 0;
+      let diff = incoming()[field] - prev;
+      return incoming().diff(existing()).affectedKeys().hasOnly([field]) &&
+             incoming()[field] is int &&
+             incoming()[field] >= 0 &&
+             (diff == 1 || (allowDecrement && diff == -1));
+    }
+
+    function isValidCreatorNotification(data) {
+      return data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128 &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
+             isOptionalBase64(data, 'senderAvatarBase64', 70000) &&
+             data.type in ['NEW_BUTTON_THEME', 'NEW_APP_THEME', 'NEW_LAYOUT', 'NEW_POST', 'NEW_FOLLOWER'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 260 &&
+             (!('targetId' in data) || data.targetId == null || (data.targetId is string && data.targetId.size() <= 128)) &&
+             data.read is bool;
+    }
+
+    function isValidAppTheme(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+             isOptionalBase64(data, 'authorAvatarBase64', 70000) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.basePlatformTheme is string && data.basePlatformTheme.size() >= 1 && data.basePlatformTheme.size() <= 40 &&
+             data.themeJson is string && data.themeJson.size() >= 2 && data.themeJson.size() <= 120000 &&
+             data.published is bool &&
+             data.likesCount is int && data.likesCount >= 0 &&
+             data.downloadsCount is int && data.downloadsCount >= 0;
     }
 
     match /users/{userId} {
@@ -304,6 +358,68 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(themeId) && request.auth.uid == userId;
       }
+
+      match /following/{creatorId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(creatorId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && request.query.limit <= 100;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(creatorId) &&
+                         request.auth.uid == userId &&
+                         creatorId != userId &&
+                         incoming().followerUid == request.auth.uid &&
+                         incoming().creatorUid == creatorId &&
+                         incoming().keys().hasAll(['followerUid', 'creatorUid', 'createdAt']) &&
+                         incoming().keys().hasOnly(['followerUid', 'creatorUid', 'displayName', 'createdAt']) &&
+                         (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 50)) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(creatorId) && request.auth.uid == userId;
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(notificationId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && request.query.limit <= 50;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(notificationId) &&
+                         request.auth.uid != userId &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().recipientUid == userId &&
+                         incoming().read == false &&
+                         incoming().keys().hasAll([
+                           'recipientUid', 'senderUid', 'senderName',
+                           'type', 'title', 'body', 'read', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'recipientUid', 'senderUid', 'senderName', 'senderAvatarBase64',
+                           'type', 'title', 'body', 'targetId', 'read', 'createdAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidCreatorNotification(incoming()) &&
+                         (
+                           (
+                             incoming().type == 'NEW_FOLLOWER' &&
+                             exists(/databases/$(database)/documents/public_profiles/$(userId)/followers/$(request.auth.uid))
+                           ) ||
+                           (
+                             incoming().type != 'NEW_FOLLOWER' &&
+                             exists(/databases/$(database)/documents/public_profiles/$(request.auth.uid)/followers/$(userId))
+                           )
+                         );
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(notificationId) &&
+                         request.auth.uid == userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+                         incoming().read is bool;
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(notificationId) && request.auth.uid == userId;
+      }
     }
 
     match /public_profiles/{userId} {
@@ -319,8 +435,11 @@ service cloud.firestore {
                        incoming().keys().hasAll(['userId', 'username', 'bio', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
                          'userId', 'username', 'usernameLower', 'bio',
-                         'avatarBase64', 'avatarUrl', 'createdAt', 'updatedAt'
+                         'avatarBase64', 'avatarUrl', 'followersCount', 'followingCount',
+                         'createdAt', 'updatedAt'
                        ]) &&
+                       (!('followersCount' in incoming()) || incoming().followersCount == 0) &&
+                       (!('followingCount' in incoming()) || incoming().followingCount == 0) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidPublicProfile(incoming());
@@ -330,26 +449,36 @@ service cloud.firestore {
                        isValidPublicProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        (
                          (
                            request.auth.uid == userId &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'username', 'usernameLower', 'bio', 'avatarBase64', 'avatarUrl',
-                             'equippedFrameId', 'equippedNameTagId', 'equippedVerificationIconId',
+                             'equippedFrameId', 'equippedNameTagId', 'equippedBannerId', 'equippedVerificationIconId',
                              'updatedAt'
                            ]) &&
                            isValidOwnedEquip(userId, 'equippedFrameId') &&
                            isValidOwnedEquip(userId, 'equippedNameTagId') &&
+                           isValidOwnedEquip(userId, 'equippedBannerId') &&
                            isValidOwnedEquip(userId, 'equippedVerificationIconId')
                          ) ||
                          (
                            isPrimaryAdmin() &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'adminRole', 'verifiedRole',
-                             'equippedFrameId', 'equippedNameTagId', 'equippedVerificationIconId',
+                             'equippedFrameId', 'equippedNameTagId', 'equippedBannerId', 'equippedVerificationIconId',
                              'updatedAt'
                            ])
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           isOptionalCounterDelta('followingCount', true)
+                         ) ||
+                         (
+                           request.auth.uid != userId &&
+                           isOptionalCounterDelta('followersCount', true)
                          )
                        );
 
@@ -378,13 +507,37 @@ service cloud.firestore {
                            (
                              request.auth.uid == userId &&
                              incoming().grantedByAdmin == false &&
-                             get(/databases/$(database)/documents/cosmetic_items/$(itemId)).data.availability == 'FREE_SHOP'
+                             (
+                               itemId.matches('^builtin_[a-z0-9_]{3,60}$') ||
+                               get(/databases/$(database)/documents/cosmetic_items/$(itemId)).data.availability == 'FREE_SHOP'
+                             )
                            )
                          );
 
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(itemId) &&
                          (isPrimaryAdmin() || request.auth.uid == userId);
+      }
+
+      match /followers/{followerUid} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(followerUid);
+        allow list: if isSignedIn() && isValidId(userId) && request.query.limit <= 100;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(followerUid) &&
+                         request.auth.uid == followerUid &&
+                         followerUid != userId &&
+                         incoming().followerUid == request.auth.uid &&
+                         incoming().creatorUid == userId &&
+                         incoming().keys().hasAll(['followerUid', 'creatorUid', 'createdAt']) &&
+                         incoming().keys().hasOnly(['followerUid', 'creatorUid', 'displayName', 'createdAt']) &&
+                         (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 50)) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(followerUid) &&
+                         (request.auth.uid == followerUid || request.auth.uid == userId);
       }
     }
 
@@ -683,6 +836,135 @@ service cloud.firestore {
                            existing().authorUid == request.auth.uid ||
                            get(/databases/$(database)/documents/community_posts/$(postId)).data.ownerId == request.auth.uid
                          );
+      }
+    }
+
+    match /layout_workshop/{layoutId} {
+      allow get: if isSignedIn() && isValidId(layoutId) &&
+                    (resource == null || resource.data.published == true || resource.data.ownerId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     request.query.limit <= 50 &&
+                     (resource.data.published == true || resource.data.ownerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(layoutId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'authorName', 'name', 'gameTitle', 'genre', 'description',
+                         'globalOpacity', 'gridSnap', 'controls', 'published',
+                         'likesCount', 'downloadsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'authorName', 'authorAvatarBase64', 'name', 'gameTitle',
+                         'genre', 'description', 'globalOpacity', 'gridSnap', 'controls',
+                         'published', 'likesCount', 'downloadsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().likesCount == 0 &&
+                       incoming().downloadsCount == 0 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidWorkshopLayout(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(layoutId) &&
+                       isValidWorkshopLayout(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'gameTitle', 'genre', 'description', 'globalOpacity',
+                             'gridSnap', 'controls', 'published', 'authorName',
+                             'authorAvatarBase64', 'updatedAt'
+                           ])
+                         ) ||
+                         isSingleCounterDelta('likesCount', true) ||
+                         isSingleCounterDelta('downloadsCount', false)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(layoutId) && existing().ownerId == request.auth.uid;
+
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isValidId(layoutId) && isValidId(userId) && request.auth.uid == userId;
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+                         isValidId(layoutId) &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(layoutId) && isValidId(userId) && request.auth.uid == userId;
+      }
+    }
+
+    match /app_themes/{themeId} {
+      allow get: if isSignedIn() && isValidId(themeId) &&
+                    (resource == null || resource.data.published == true || resource.data.ownerId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     request.query.limit <= 50 &&
+                     (resource.data.published == true || resource.data.ownerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(themeId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'authorName', 'name', 'description',
+                         'basePlatformTheme', 'themeJson', 'published',
+                         'likesCount', 'downloadsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'authorName', 'authorAvatarBase64', 'name', 'description',
+                         'basePlatformTheme', 'themeJson', 'published',
+                         'likesCount', 'downloadsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().likesCount == 0 &&
+                       incoming().downloadsCount == 0 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidAppTheme(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(themeId) &&
+                       isValidAppTheme(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'description', 'basePlatformTheme', 'themeJson',
+                             'published', 'authorName', 'authorAvatarBase64', 'updatedAt'
+                           ])
+                         ) ||
+                         isSingleCounterDelta('likesCount', true) ||
+                         isSingleCounterDelta('downloadsCount', false)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(themeId) && existing().ownerId == request.auth.uid;
+
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isValidId(themeId) && isValidId(userId) && request.auth.uid == userId;
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+                         isValidId(themeId) &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(themeId) && isValidId(userId) && request.auth.uid == userId;
       }
     }
   }
