@@ -138,6 +138,9 @@ import com.example.model.FloatingBubbleConfig
 import com.example.model.FloatingBubbleStyle
 import com.example.model.GameFilterState
 import com.example.model.GyroAimConfig
+import com.example.model.LAYER_ID_BG_TOUCHPAD
+import com.example.model.LAYER_ID_MAIN
+import com.example.model.LayoutLayer
 import com.example.model.LocalNexusStrings
 import com.example.model.PerfHudConfig
 import com.example.model.ReplayBufferPreset
@@ -155,6 +158,7 @@ import com.example.ui.components.LiveOverlayEditToolbar
 import com.example.ui.components.PerformanceHudPill
 import com.example.ui.components.ScreenFilterOverlayCanvas
 import com.example.ui.components.VirtualControlCanvasItem
+import com.example.ui.components.computeControlDimensionsDp
 import com.example.ui.components.computeOverlayBlurRadius
 import com.example.ui.components.computeOverlayDimAmount
 import com.google.firebase.Firebase
@@ -220,8 +224,16 @@ class OverlayControllerService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var windowManager: WindowManager
     private lateinit var lifecycleOwner: OverlayLifecycleOwner
+    private data class LiveControlWindowEntry(
+        val control: VirtualControl,
+        val view: ComposeView,
+        val params: WindowManager.LayoutParams
+    )
+
     private val controlViews = mutableListOf<ComposeView>()
     private val controlViewParams = mutableListOf<WindowManager.LayoutParams>()
+    private val liveControlWindowEntries = mutableListOf<LiveControlWindowEntry>()
+    private var layerVisibilityObserverJob: Job? = null
 
     private var gpuFilterOverlayView: FreestyleGlTextureView? = null
     private var gpuFilterOverlayParams: WindowManager.LayoutParams? = null
@@ -2242,12 +2254,39 @@ class OverlayControllerService : Service() {
                                             includeClusters = true,
                                             onPick = { binding ->
                                                 val activeTheme = ButtonThemeLocalStore(applicationContext).getActiveTheme()
-                                                val newCtrl = LayoutStudioHelper.createControlFromBinding(binding, activeTheme)
+                                                val resolved = draft?.resolvedLayers().orEmpty()
+                                                val defaultTargetLayer = resolved.firstOrNull {
+                                                    it.id != LAYER_ID_BG_TOUCHPAD && it.id != LAYER_ID_MAIN
+                                                }?.id ?: resolved.firstOrNull { it.id != LAYER_ID_BG_TOUCHPAD }?.id
+                                                val newCtrl = LayoutStudioHelper.createControlFromBinding(
+                                                    binding = binding,
+                                                    activeTheme = activeTheme,
+                                                    targetLayerId = LAYER_ID_MAIN,
+                                                    defaultToggleTargetLayerId = defaultTargetLayer
+                                                )
                                                 mutateLiveEditDraft(
                                                     nextSelectedId = newCtrl.id,
                                                     rebuildWindows = true
                                                 ) { current ->
-                                                    current.copy(controls = current.controls + newCtrl)
+                                                    var updatedLayers = current.resolvedLayers()
+                                                    if (newCtrl.controlType == ControlType.INVISIBLE_TOUCHPAD &&
+                                                        updatedLayers.none { it.id == LAYER_ID_BG_TOUCHPAD }
+                                                    ) {
+                                                        updatedLayers = (listOf(
+                                                            LayoutLayer(
+                                                                id = LAYER_ID_BG_TOUCHPAD,
+                                                                name = "Touchpad Background",
+                                                                zOrder = -1000,
+                                                                defaultVisible = true,
+                                                                isLocked = false,
+                                                                isBackgroundTouchpadLayer = true
+                                                            )
+                                                        ) + updatedLayers).sortedBy { it.zOrder }
+                                                    }
+                                                    current.copy(
+                                                        controls = current.controls + newCtrl,
+                                                        layers = updatedLayers
+                                                    )
                                                 }
                                                 dismissLiveEditStudioSheet()
                                             },
@@ -2260,7 +2299,8 @@ class OverlayControllerService : Service() {
                                             val isCluster = selectedCtrl.controlType == ControlType.ANALOG_STICK ||
                                                 selectedCtrl.controlType == ControlType.DPAD_CLUSTER ||
                                                 selectedCtrl.controlType == ControlType.WASD_CLUSTER ||
-                                                selectedCtrl.controlType == ControlType.TOUCHPAD
+                                                selectedCtrl.controlType == ControlType.TOUCHPAD ||
+                                                selectedCtrl.controlType == ControlType.INVISIBLE_TOUCHPAD
                                             CommandPickerSheetContent(
                                                 title = "Rebind '${selectedCtrl.label}'",
                                                 includeClusters = isCluster,
@@ -2288,10 +2328,12 @@ class OverlayControllerService : Service() {
                                         if (selectedCtrl != null) {
                                             ControlInspectorSheetContent(
                                                 control = selectedCtrl,
+                                                availableLayers = draft?.resolvedLayers().orEmpty(),
                                                 onChange = { updated ->
+                                                    val layerChanged = updated.layerId != selectedCtrl.layerId
                                                     mutateLiveEditDraft(
                                                         nextSelectedId = updated.id,
-                                                        rebuildWindows = false
+                                                        rebuildWindows = layerChanged
                                                     ) { current ->
                                                         current.copy(
                                                             controls = current.controls.map { c ->
@@ -2474,7 +2516,7 @@ class OverlayControllerService : Service() {
         val (screenW, screenH) = realScreenSize()
         val density = resources.displayMetrics.density
 
-        profile.controls.forEach { initialControl ->
+        profile.sortedControlsForRendering().forEach { initialControl ->
             val widthDp = controlWidthDp(initialControl)
             val heightDp = controlHeightDp(initialControl)
             val wPx = (widthDp * density).roundToInt()
@@ -2595,6 +2637,7 @@ class OverlayControllerService : Service() {
                                 isSelected = isSelected,
                                 isPressed = false,
                                 isToggled = false,
+                                activeProfile = draft ?: profile,
                                 onSelect = { liveEditSelectedIdFlow.value = controlId },
                                 onDragDelta = { _, _ -> }
                             )
@@ -2612,8 +2655,26 @@ class OverlayControllerService : Service() {
     private fun renderControlWindows(profile: ControllerProfile, settings: OverlaySettings) {
         val (screenW, screenH) = realScreenSize()
         val density = resources.displayMetrics.density
+        InputBridge.initProfileLayers(profile)
 
-        profile.controls.forEach { control ->
+        val initialVisibleLayers = InputBridge.visibleLayerIds.value
+        val initialAimActive = InputBridge.isAimHoldActive.value
+
+        fun isControlWindowVisible(
+            ctrl: VirtualControl,
+            visibleLayers: Set<String>,
+            aimActive: Boolean
+        ): Boolean {
+            val layerId = profile.effectiveLayerIdFor(ctrl)
+            val layerVisible = layerId in visibleLayers ||
+                (ctrl.controlType == ControlType.LAYER_TOGGLE && ctrl.keepSwitchVisible)
+            if (!layerVisible) return false
+            if (ctrl.controlType == ControlType.CANCEL_AIM && !aimActive) return false
+            return true
+        }
+
+        // Render in ascending layer Z-order so INVISIBLE_TOUCHPAD windows sit beneath all buttons
+        profile.sortedControlsForRendering().forEach { control ->
             val widthDp = controlWidthDp(control)
             val heightDp = controlHeightDp(control)
             val wPx = (widthDp * density).roundToInt()
@@ -2627,10 +2688,11 @@ class OverlayControllerService : Service() {
                 .coerceIn(0, (screenH - hPx).coerceAtLeast(0))
 
             val isPassThroughPad = control.binding.axisPair == AxisPair.TOUCHPAD_DIRECT_PASS
+            val startVisible = isControlWindowVisible(control, initialVisibleLayers, initialAimActive)
             val windowFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_SPLIT_TOUCH or
-                if (isPassThroughPad) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0
+                if (isPassThroughPad || !startVisible) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0
 
             val params = WindowManager.LayoutParams(
                 wPx,
@@ -2647,6 +2709,7 @@ class OverlayControllerService : Service() {
 
             val view = ComposeView(this).apply {
                 attachLifecycle(this)
+                visibility = if (startVisible) android.view.View.VISIBLE else android.view.View.GONE
                 setContent {
                     val isControlPressed by remember(control.id) {
                         InputBridge.pressedControlIds.map { control.id in it }.distinctUntilChanged()
@@ -2664,6 +2727,7 @@ class OverlayControllerService : Service() {
                             isSelected = false,
                             isPressed = isControlPressed,
                             isToggled = isControlToggled,
+                            activeProfile = profile,
                             onSelect = {},
                             onDragDelta = { _, _ -> }
                         )
@@ -2672,27 +2736,52 @@ class OverlayControllerService : Service() {
             }
             controlViews += view
             controlViewParams += params
+            liveControlWindowEntries += LiveControlWindowEntry(control, view, params)
             runCatching { windowManager.addView(view, params) }
+        }
+
+        layerVisibilityObserverJob?.cancel()
+        layerVisibilityObserverJob = serviceScope.launch {
+            combine(
+                InputBridge.visibleLayerIds,
+                InputBridge.isAimHoldActive
+            ) { visibleLayers, aimActive ->
+                visibleLayers to aimActive
+            }.collect { (visibleLayers, aimActive) ->
+                liveControlWindowEntries.forEach { entry ->
+                    val isPassThroughPad = entry.control.binding.axisPair == AxisPair.TOUCHPAD_DIRECT_PASS
+                    val shouldShow = isControlWindowVisible(entry.control, visibleLayers, aimActive)
+                    val targetVis = if (shouldShow) android.view.View.VISIBLE else android.view.View.GONE
+                    val shouldBeUntouchable = isPassThroughPad || !shouldShow
+                    val wasUntouchable =
+                        (entry.params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0
+
+                    if (entry.view.visibility != targetVis) {
+                        entry.view.visibility = targetVis
+                    }
+                    if (shouldBeUntouchable != wasUntouchable) {
+                        entry.params.flags = if (shouldBeUntouchable) {
+                            entry.params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        } else {
+                            entry.params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                        }
+                        runCatching { windowManager.updateViewLayout(entry.view, entry.params) }
+                    }
+                }
+            }
         }
     }
 
-    private fun controlWidthDp(control: VirtualControl): Float = when (control.shape) {
-        ControlShape.PILL -> control.sizeDp * 1.45f
-        ControlShape.PADDLE -> control.sizeDp * 1.35f
-        ControlShape.KEYCAP -> control.sizeDp * 1.08f
-        ControlShape.TOUCHPAD_RECT -> control.sizeDp * 1.45f
-        else -> control.sizeDp
-    }
+    private fun controlWidthDp(control: VirtualControl): Float =
+        computeControlDimensionsDp(control).first
 
-    private fun controlHeightDp(control: VirtualControl): Float = when (control.shape) {
-        ControlShape.PILL -> control.sizeDp * 0.78f
-        ControlShape.PADDLE -> control.sizeDp * 0.84f
-        ControlShape.KEYCAP -> control.sizeDp * 0.94f
-        ControlShape.TOUCHPAD_RECT -> control.sizeDp
-        else -> control.sizeDp
-    }
+    private fun controlHeightDp(control: VirtualControl): Float =
+        computeControlDimensionsDp(control).second
 
     private fun clearControlWindows() {
+        layerVisibilityObserverJob?.cancel()
+        layerVisibilityObserverJob = null
+        liveControlWindowEntries.clear()
         controlViews.forEach { view ->
             runCatching { windowManager.removeViewImmediate(view) }
         }

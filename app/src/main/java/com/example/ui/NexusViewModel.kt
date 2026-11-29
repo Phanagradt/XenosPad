@@ -61,6 +61,9 @@ import com.example.model.GameGenre
 import com.example.model.GyroAimConfig
 import com.example.model.InputBinding
 import com.example.model.ItemAvailability
+import com.example.model.LAYER_ID_BG_TOUCHPAD
+import com.example.model.LAYER_ID_MAIN
+import com.example.model.LayoutLayer
 import com.example.model.NotificationType
 import com.example.model.PerfHudConfig
 import com.example.model.PhysicalControllerConfig
@@ -143,7 +146,9 @@ data class EditorUiState(
     val selectedControlId: String? = null,
     val isPlayTestMode: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
-    val undoStack: List<ControllerProfile> = emptyList()
+    val undoStack: List<ControllerProfile> = emptyList(),
+    val activeEditorLayerId: String = LAYER_ID_MAIN,
+    val editorHiddenLayerIds: Set<String> = emptySet()
 ) {
     val selectedControl: VirtualControl?
         get() = profile?.controls?.firstOrNull { it.id == selectedControlId }
@@ -1345,12 +1350,16 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     fun openEditor(profileId: String) {
         viewModelScope.launch {
             val loaded = profileRepo.getProfile(profileId) ?: activeProfile.value
+            val defaultLayer = loaded?.resolvedLayers()
+                ?.firstOrNull { !it.isBackgroundTouchpadLayer }?.id ?: LAYER_ID_MAIN
             _editorState.value = EditorUiState(
                 profile = loaded,
                 selectedControlId = loaded?.controls?.firstOrNull()?.id,
                 isPlayTestMode = false,
                 hasUnsavedChanges = false,
-                undoStack = emptyList()
+                undoStack = emptyList(),
+                activeEditorLayerId = defaultLayer,
+                editorHiddenLayerIds = emptySet()
             )
         }
     }
@@ -1360,7 +1369,126 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePlayTestMode() {
-        _editorState.update { it.copy(isPlayTestMode = !it.isPlayTestMode) }
+        val currentState = _editorState.value
+        val nextPlayTest = !currentState.isPlayTestMode
+        if (nextPlayTest) {
+            currentState.profile?.let { InputBridge.initProfileLayers(it, forceReset = true) }
+        } else {
+            InputBridge.releaseAll()
+        }
+        _editorState.update { it.copy(isPlayTestMode = nextPlayTest) }
+    }
+
+    fun selectEditorLayer(layerId: String) {
+        _editorState.update { it.copy(activeEditorLayerId = layerId) }
+    }
+
+    fun toggleEditorLayerVisibility(layerId: String) {
+        _editorState.update { state ->
+            val nextHidden = if (layerId in state.editorHiddenLayerIds) {
+                state.editorHiddenLayerIds - layerId
+            } else {
+                state.editorHiddenLayerIds + layerId
+            }
+            val selectedHidden = state.selectedControl?.let { ctrl ->
+                state.profile?.effectiveLayerIdFor(ctrl) in nextHidden
+            } == true
+            state.copy(
+                editorHiddenLayerIds = nextHidden,
+                selectedControlId = if (selectedHidden) null else state.selectedControlId
+            )
+        }
+    }
+
+    fun addEditorLayer(name: String) {
+        val newLayerId = "layer_${UUID.randomUUID().toString().take(8)}"
+        mutateEditorProfile { current ->
+            val resolved = current.resolvedLayers()
+            val maxZ = resolved.filter { !it.isBackgroundTouchpadLayer }.maxOfOrNull { it.zOrder } ?: 0
+            val nextLayer = LayoutLayer(
+                id = newLayerId,
+                name = name.trim().ifBlank { "Layer ${resolved.count { !it.isBackgroundTouchpadLayer } + 1}" },
+                zOrder = maxZ + 1,
+                defaultVisible = true,
+                isLocked = false,
+                isBackgroundTouchpadLayer = false
+            )
+            current.copy(layers = resolved + nextLayer)
+        }
+        _editorState.update { it.copy(activeEditorLayerId = newLayerId) }
+    }
+
+    fun renameEditorLayer(layerId: String, newName: String) {
+        val cleaned = newName.trim()
+        if (cleaned.isBlank()) return
+        mutateEditorProfile { current ->
+            val updatedLayers = current.resolvedLayers().map { layer ->
+                if (layer.id == layerId) layer.copy(name = cleaned) else layer
+            }
+            current.copy(layers = updatedLayers)
+        }
+    }
+
+    fun deleteEditorLayer(layerId: String) {
+        if (layerId == LAYER_ID_MAIN || layerId == LAYER_ID_BG_TOUCHPAD) return
+        mutateEditorProfile { current ->
+            val remaining = current.resolvedLayers().filterNot { it.id == layerId }
+            val fallbackId = remaining.firstOrNull { !it.isBackgroundTouchpadLayer }?.id ?: LAYER_ID_MAIN
+            val updatedControls = current.controls.map { ctrl ->
+                val movedLayer = if (current.effectiveLayerIdFor(ctrl) == layerId) fallbackId else ctrl.layerId
+                val clearedTarget = if (ctrl.layerToggleTargetId == layerId) null else ctrl.layerToggleTargetId
+                val clearedFallback = if (ctrl.layerToggleFallbackId == layerId) null else ctrl.layerToggleFallbackId
+                ctrl.copy(
+                    layerId = movedLayer,
+                    layerToggleTargetId = clearedTarget,
+                    layerToggleFallbackId = clearedFallback
+                )
+            }
+            current.copy(layers = remaining, controls = updatedControls)
+        }
+        _editorState.update { state ->
+            val nextActive = if (state.activeEditorLayerId == layerId) LAYER_ID_MAIN else state.activeEditorLayerId
+            state.copy(
+                activeEditorLayerId = nextActive,
+                editorHiddenLayerIds = state.editorHiddenLayerIds - layerId
+            )
+        }
+    }
+
+    fun toggleLayerDefaultVisible(layerId: String) {
+        if (layerId == LAYER_ID_BG_TOUCHPAD) return
+        mutateEditorProfile { current ->
+            val updatedLayers = current.resolvedLayers().map { layer ->
+                if (layer.id == layerId) layer.copy(defaultVisible = !layer.defaultVisible) else layer
+            }
+            current.copy(layers = updatedLayers)
+        }
+    }
+
+    fun toggleLayerLocked(layerId: String) {
+        mutateEditorProfile { current ->
+            val updatedLayers = current.resolvedLayers().map { layer ->
+                if (layer.id == layerId) layer.copy(isLocked = !layer.isLocked) else layer
+            }
+            current.copy(layers = updatedLayers)
+        }
+    }
+
+    fun moveEditorLayer(layerId: String, moveUp: Boolean) {
+        if (layerId == LAYER_ID_BG_TOUCHPAD) return
+        mutateEditorProfile { current ->
+            val resolved = current.resolvedLayers()
+            val bgLayers = resolved.filter { it.isBackgroundTouchpadLayer }
+            val normalSortedAsc = resolved.filter { !it.isBackgroundTouchpadLayer }.sortedBy { it.zOrder }.toMutableList()
+            val idx = normalSortedAsc.indexOfFirst { it.id == layerId }
+            if (idx < 0) return@mutateEditorProfile current
+            val targetIdx = if (moveUp) idx + 1 else idx - 1
+            if (targetIdx !in normalSortedAsc.indices) return@mutateEditorProfile current
+            val item = normalSortedAsc.removeAt(idx)
+            normalSortedAsc.add(targetIdx, item)
+            val reindexed = normalSortedAsc.mapIndexed { index, layer -> layer.copy(zOrder = index) }
+            current.copy(layers = bgLayers + reindexed)
+        }
     }
 
     fun moveControlToPercent(
@@ -1415,20 +1543,28 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateControl(updated: VirtualControl) {
         mutateEditorProfile { current ->
-            current.copy(
-                controls = current.controls.map { if (it.id == updated.id) updated else it }
+            val normalized = if (updated.controlType == ControlType.INVISIBLE_TOUCHPAD) {
+                updated.copy(layerId = LAYER_ID_BG_TOUCHPAD)
+            } else {
+                updated
+            }
+            val nextProfile = current.copy(
+                controls = current.controls.map { if (it.id == normalized.id) normalized else it }
             )
+            nextProfile.copy(layers = nextProfile.resolvedLayers())
         }
     }
 
     fun resizeControlScales(controlId: String, widthScale: Float, heightScale: Float) {
-        val clampedW = widthScale.coerceIn(0.45f, 2.6f)
-        val clampedH = heightScale.coerceIn(0.45f, 2.6f)
         mutateEditorProfile(selectId = controlId) { current ->
             current.copy(
                 controls = current.controls.map { ctrl ->
                     if (ctrl.id == controlId) {
-                        ctrl.copy(widthScale = clampedW, heightScale = clampedH)
+                        val maxScale = if (ctrl.controlType == ControlType.INVISIBLE_TOUCHPAD) 4.5f else 2.6f
+                        ctrl.copy(
+                            widthScale = widthScale.coerceIn(0.45f, maxScale),
+                            heightScale = heightScale.coerceIn(0.45f, maxScale)
+                        )
                     } else {
                         ctrl
                     }
@@ -1444,7 +1580,9 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         }
         mutateEditorProfile { current ->
             current.copy(
-                controls = current.controls.map { ctrl -> theme.applyToControl(ctrl) }
+                controls = current.controls.map { ctrl ->
+                    if (ctrl.controlType == ControlType.INVISIBLE_TOUCHPAD) ctrl else theme.applyToControl(ctrl)
+                }
             )
         }
         _snackbarMessage.value = "Applied \"${theme.name}\" to all buttons in layout"
@@ -1452,12 +1590,31 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addControl(controlType: ControlType, binding: InputBinding) {
         val activeTheme = themeLocalStore.getActiveTheme()
-        val newControl = LayoutStudioHelper.createControlFromBinding(binding, activeTheme)
-            .let { base ->
-                if (base.controlType == controlType) base else base.copy(controlType = controlType)
-            }
+        val state = _editorState.value
+        val currentProfile = state.profile
+        val resolvedLayers = currentProfile?.resolvedLayers().orEmpty()
+        val targetLayerId = state.activeEditorLayerId.ifBlank { LAYER_ID_MAIN }
+        val defaultToggleTarget = resolvedLayers
+            .firstOrNull { !it.isBackgroundTouchpadLayer && !it.defaultVisible }?.id
+            ?: resolvedLayers.firstOrNull { !it.isBackgroundTouchpadLayer && it.id != targetLayerId }?.id
+            ?: resolvedLayers.firstOrNull { !it.isBackgroundTouchpadLayer }?.id
+
+        val newControl = LayoutStudioHelper.createControlFromBinding(
+            binding = binding,
+            activeTheme = activeTheme,
+            targetLayerId = targetLayerId,
+            defaultToggleTargetLayerId = defaultToggleTarget
+        ).let { base ->
+            if (base.controlType == controlType) base else base.copy(controlType = controlType)
+        }
         mutateEditorProfile(selectId = newControl.id) { current ->
-            current.copy(controls = current.controls + newControl)
+            val updatedControls = current.controls + newControl
+            val withControls = current.copy(controls = updatedControls)
+            // Ensure background touchpad layer is persisted immediately when Invisible Touchpad is added
+            withControls.copy(layers = withControls.resolvedLayers())
+        }
+        if (newControl.controlType == ControlType.INVISIBLE_TOUCHPAD) {
+            _editorState.update { it.copy(editorHiddenLayerIds = it.editorHiddenLayerIds - LAYER_ID_BG_TOUCHPAD) }
         }
     }
 

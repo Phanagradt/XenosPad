@@ -5,10 +5,14 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import com.example.model.AxisPair
 import com.example.model.BindingDomain
+import com.example.model.ControlType
+import com.example.model.ControllerProfile
 import com.example.model.InputBinding
+import com.example.model.LAYER_ID_BG_TOUCHPAD
 import com.example.model.StickState
 import com.example.model.TargetPlatformMode
 import com.example.model.TelemetryEvent
+import com.example.model.VirtualControl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -121,6 +125,33 @@ object InputBridge {
         CoroutineScope(SupervisorJob() + dispatcher)
     }
     private val activeReleaseFireJobs = ConcurrentHashMap<String, Job>()
+
+    data class ActiveAimHold(
+        val controlId: String,
+        val sourceLabel: String,
+        val binding: InputBinding
+    )
+
+    data class ScreenBoundsRect(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float
+    )
+
+    private val activeAimHolds = ConcurrentHashMap<String, ActiveAimHold>()
+    private val cancelledAimHoldIds = ConcurrentHashMap.newKeySet<String>()
+    private val cancelZones = ConcurrentHashMap<String, ScreenBoundsRect>()
+
+    private val _isAimHoldActive = MutableStateFlow(false)
+    val isAimHoldActive: StateFlow<Boolean> = _isAimHoldActive.asStateFlow()
+
+    private val _isHoveringCancelZone = MutableStateFlow(false)
+    val isHoveringCancelZone: StateFlow<Boolean> = _isHoveringCancelZone.asStateFlow()
+
+    private var activeLayerProfileId: String? = null
+    private val _visibleLayerIds = MutableStateFlow<Set<String>>(emptySet())
+    val visibleLayerIds: StateFlow<Set<String>> = _visibleLayerIds.asStateFlow()
 
     private sealed interface PendingPointerAction {
         data object LeftTap : PendingPointerAction
@@ -350,6 +381,159 @@ object InputBridge {
         activeReleaseFireJobs[controlId] = job
     }
 
+    fun beginAimHold(controlId: String, sourceLabel: String, binding: InputBinding) {
+        cancelledAimHoldIds.remove(controlId)
+        activeAimHolds[controlId] = ActiveAimHold(controlId, sourceLabel, binding)
+        _isAimHoldActive.value = activeAimHolds.isNotEmpty()
+    }
+
+    fun endAimHold(controlId: String) {
+        activeAimHolds.remove(controlId)
+        val hasAny = activeAimHolds.isNotEmpty()
+        _isAimHoldActive.value = hasAny
+        if (!hasAny) {
+            _isHoveringCancelZone.value = false
+        }
+    }
+
+    fun registerCancelZone(controlId: String, left: Float, top: Float, right: Float, bottom: Float) {
+        cancelZones[controlId] = ScreenBoundsRect(left, top, right, bottom)
+    }
+
+    fun unregisterCancelZone(controlId: String) {
+        cancelZones.remove(controlId)
+    }
+
+    fun isPointInCancelZone(rootX: Float, rootY: Float, slopPx: Float = 14f): Boolean =
+        cancelZones.values.any { rect ->
+            rootX >= (rect.left - slopPx) &&
+                rootX <= (rect.right + slopPx) &&
+                rootY >= (rect.top - slopPx) &&
+                rootY <= (rect.bottom + slopPx)
+        }
+
+    fun setHoveringCancelZone(hovering: Boolean) {
+        if (_isHoveringCancelZone.value != hovering) {
+            _isHoveringCancelZone.value = hovering
+        }
+    }
+
+    /**
+     * Immediately cancels all active Drag-to-Aim and Hold-to-Aim / Release-to-Fire holds:
+     * releases held aim bindings (e.g. RMB / LT) cleanly and suppresses Release-to-Fire on finger lift.
+     */
+    fun cancelActiveAimHolds(): Boolean {
+        if (activeAimHolds.isEmpty()) return false
+        activeReleaseFireJobs.values.forEach { it.cancel() }
+        activeReleaseFireJobs.clear()
+        val holds = activeAimHolds.values.toList()
+        activeAimHolds.clear()
+        _isAimHoldActive.value = false
+        _isHoveringCancelZone.value = false
+        holds.forEach { hold ->
+            cancelledAimHoldIds += hold.controlId
+            releaseControl(hold.controlId, hold.sourceLabel, hold.binding)
+        }
+        recordTelemetry(
+            sourceLabel = "Cancel",
+            codeLabel = "X",
+            actionName = "AIM_CANCEL",
+            detail = "Released ${holds.size} held aim binding(s)",
+            domain = BindingDomain.EXTRA
+        )
+        return true
+    }
+
+    fun consumeCancelledAimHold(controlId: String): Boolean =
+        cancelledAimHoldIds.remove(controlId)
+
+    fun initProfileLayers(profile: ControllerProfile, forceReset: Boolean = false) {
+        val resolvedIds = profile.resolvedLayers().map { it.id }.toSet()
+        if (forceReset || activeLayerProfileId != profile.id || _visibleLayerIds.value.isEmpty()) {
+            activeLayerProfileId = profile.id
+            _visibleLayerIds.value = profile.defaultVisibleLayerIds()
+        } else {
+            // Keep existing live visibility while ensuring bg touchpad layer stays available
+            // and pruning removed layer IDs.
+            val current = _visibleLayerIds.value.intersect(resolvedIds).toMutableSet()
+            if (LAYER_ID_BG_TOUCHPAD in resolvedIds) {
+                current += LAYER_ID_BG_TOUCHPAD
+            }
+            if (current.isEmpty()) {
+                _visibleLayerIds.value = profile.defaultVisibleLayerIds()
+            } else {
+                _visibleLayerIds.value = current
+            }
+        }
+    }
+
+    fun toggleLayer(
+        targetLayerId: String,
+        fallbackLayerId: String? = null,
+        profile: ControllerProfile? = null
+    ): Boolean {
+        if (targetLayerId.isBlank()) return false
+        val current = _visibleLayerIds.value
+        val wasVisible = targetLayerId in current
+        val next = current.toMutableSet()
+        val validFallback = fallbackLayerId?.takeIf { it.isNotBlank() && it != targetLayerId }
+
+        if (wasVisible) {
+            next.remove(targetLayerId)
+            releaseControlsForHiddenLayer(profile, targetLayerId)
+            if (validFallback != null) {
+                next.add(validFallback)
+            }
+        } else {
+            next.add(targetLayerId)
+            if (validFallback != null) {
+                next.remove(validFallback)
+                releaseControlsForHiddenLayer(profile, validFallback)
+            }
+        }
+        _visibleLayerIds.value = next
+        val targetName = profile?.resolvedLayers()?.firstOrNull { it.id == targetLayerId }?.name ?: targetLayerId
+        recordTelemetry(
+            sourceLabel = "Layer Switch",
+            codeLabel = targetName,
+            actionName = if (!wasVisible) "LAYER_ON" else "LAYER_OFF",
+            detail = validFallback?.let { fb ->
+                val fbName = profile?.resolvedLayers()?.firstOrNull { it.id == fb }?.name ?: fb
+                if (wasVisible) "Enabled $fbName" else "Disabled $fbName"
+            } ?: "Active layers: ${next.size}",
+            domain = BindingDomain.EXTRA
+        )
+        return !wasVisible
+    }
+
+    private fun releaseControlsForHiddenLayer(profile: ControllerProfile?, hiddenLayerId: String) {
+        if (profile == null) return
+        val controlsOnLayer = profile.controls.filter { control ->
+            profile.effectiveLayerIdFor(control) == hiddenLayerId &&
+                !(control.controlType == ControlType.LAYER_TOGGLE && control.keepSwitchVisible)
+        }
+        controlsOnLayer.forEach { control ->
+            releaseHiddenControlIfActive(control)
+        }
+    }
+
+    private fun releaseHiddenControlIfActive(control: VirtualControl) {
+        activeReleaseFireJobs.remove(control.id)?.cancel()
+        if (activeAimHolds.remove(control.id) != null) {
+            cancelledAimHoldIds += control.id
+            _isAimHoldActive.value = activeAimHolds.isNotEmpty()
+            if (!_isAimHoldActive.value) _isHoveringCancelZone.value = false
+        }
+        val wasPressed = control.id in _pressedControlIds.value
+        val wasToggled = control.id in _toggledControlIds.value
+        if (wasToggled) {
+            _toggledControlIds.update { it - control.id }
+        }
+        if (wasPressed || wasToggled) {
+            releaseControl(control.id, control.label, control.binding)
+        }
+    }
+
     fun defaultReleaseFireBindingFor(aimBinding: InputBinding): InputBinding =
         if (aimBinding.domain == BindingDomain.CONTROLLER) {
             InputBinding(
@@ -481,7 +665,7 @@ object InputBridge {
                     if (x < -threshold) codes += KeyEvent.KEYCODE_J
                     if (x > threshold) codes += KeyEvent.KEYCODE_L
                 }
-                AxisPair.TOUCHPAD_DIRECT_PASS -> Unit
+                AxisPair.TOUCHPAD_DIRECT_PASS, AxisPair.TOUCHPAD_INVISIBLE -> Unit
                 else -> {
                     if (y < -threshold) codes += KeyEvent.KEYCODE_DPAD_UP
                     if (y > threshold) codes += KeyEvent.KEYCODE_DPAD_DOWN
@@ -561,7 +745,7 @@ object InputBridge {
             active = active
         )
 
-        if (axisPair != AxisPair.TOUCHPAD_DIRECT_PASS) {
+        if (axisPair != AxisPair.TOUCHPAD_DIRECT_PASS && axisPair != AxisPair.TOUCHPAD_INVISIBLE) {
             // Map continuous swipe vector cleanly to held directional look keys with threshold 0.35
             val scaledX = if (filteredX == 0f) 0f else kotlin.math.sign(filteredX) * 0.8f
             val scaledY = if (filteredY == 0f) 0f else kotlin.math.sign(filteredY) * 0.8f
@@ -750,6 +934,10 @@ object InputBridge {
     fun releaseAll() {
         activeReleaseFireJobs.values.forEach { it.cancel() }
         activeReleaseFireJobs.clear()
+        activeAimHolds.clear()
+        cancelledAimHoldIds.clear()
+        _isAimHoldActive.value = false
+        _isHoveringCancelZone.value = false
         pendingPointerAction = null
         activeOverlayTouchCount.set(0)
         activeAdsControlIds.clear()

@@ -2332,4 +2332,193 @@ class ExampleUnitTest {
         assertEquals(null, com.example.model.AppPlatformTheme.PLAYSTATION.storeHomeUrl)
         assertEquals(null, com.example.model.AppPlatformTheme.XENOS_DEFAULT.storeHomeUrl)
     }
+
+    @Test
+    fun `buttons stay clean without feature or mode labels stamped onto them`() {
+        val rmb = CommandCatalog.findById("mouse_right")
+        val lmb = CommandCatalog.findById("mouse_left")
+
+        val holdAimFireCtrl = LayoutStudioHelper.createControlFromBinding(rmb).copy(
+            label = "RMB",
+            behavior = com.example.model.TriggerBehavior.HOLD_AIM_RELEASE_FIRE,
+            releaseBinding = lmb,
+            dragToAimEnabled = true
+        )
+        assertEquals(
+            "Hold-to-Aim/Release-to-Fire must not stamp mode or release badge onto button",
+            "",
+            com.example.ui.components.buildControlBadgeText(holdAimFireCtrl, "RMB", false)
+        )
+
+        val turboCtrl = LayoutStudioHelper.createControlFromBinding(lmb).copy(
+            label = "LMB",
+            behavior = com.example.model.TriggerBehavior.TURBO,
+            turboRateHz = 12
+        )
+        assertEquals(
+            "Turbo must not stamp Hz badge onto button",
+            "",
+            com.example.ui.components.buildControlBadgeText(turboCtrl, "LMB", false)
+        )
+
+        val customLabeledCtrl = LayoutStudioHelper.createControlFromBinding(rmb).copy(
+            label = "Scope",
+            behavior = com.example.model.TriggerBehavior.HOLD_AIM_RELEASE_FIRE,
+            releaseBinding = lmb
+        )
+        assertEquals(
+            "Custom label should only show clean keycode without feature tags",
+            "RMB",
+            com.example.ui.components.buildControlBadgeText(customLabeledCtrl, "RMB", false)
+        )
+
+        val cancelCtrl = LayoutStudioHelper.createControlFromBinding(CommandCatalog.findById("extra_cancel_aim"))
+        val layerSwitchCtrl = LayoutStudioHelper.createControlFromBinding(CommandCatalog.findById("extra_layer_toggle"))
+        val invisiblePadCtrl = LayoutStudioHelper.createControlFromBinding(CommandCatalog.findById("extra_invisible_touchpad"))
+        assertEquals("", cancelCtrl.label)
+        assertEquals("", com.example.ui.components.buildControlBadgeText(cancelCtrl, "CANCEL", false))
+        assertEquals("", com.example.ui.components.buildControlBadgeText(layerSwitchCtrl, "LAYER", false))
+        assertEquals("", com.example.ui.components.buildControlBadgeText(invisiblePadCtrl, "INV PAD", false))
+    }
+
+    @Test
+    fun `extra category invisible touchpad layers ordering toggle swap and cancel aim work cleanly`() {
+        val extraIds = CommandCatalog.extraCommands.map { it.id }.toSet()
+        assertEquals(setOf("extra_invisible_touchpad", "extra_cancel_aim", "extra_layer_toggle"), extraIds)
+        assertTrue(CommandCatalog.extraCommands.all { it.domain == com.example.model.BindingDomain.EXTRA })
+
+        val combatLayer = com.example.model.LayoutLayer(
+            id = "layer_combat",
+            name = "Combat",
+            zOrder = 1,
+            defaultVisible = true
+        )
+        val buildLayer = com.example.model.LayoutLayer(
+            id = "layer_build",
+            name = "Build",
+            zOrder = 2,
+            defaultVisible = false
+        )
+        val bgLayer = com.example.model.LayoutLayer(
+            id = com.example.model.LAYER_ID_BG_TOUCHPAD,
+            name = "Touchpad Background",
+            zOrder = -1000,
+            defaultVisible = true
+        )
+
+        val invPad = LayoutStudioHelper.createControlFromBinding(
+            CommandCatalog.findById("extra_invisible_touchpad")
+        )
+        assertEquals(ControlType.INVISIBLE_TOUCHPAD, invPad.controlType)
+        assertEquals(com.example.model.LAYER_ID_BG_TOUCHPAD, invPad.layerId)
+
+        val combatBtn = LayoutStudioHelper.createControlFromBinding(
+            CommandCatalog.findById("mouse_right"),
+            targetLayerId = combatLayer.id
+        )
+        val buildBtn = LayoutStudioHelper.createControlFromBinding(
+            CommandCatalog.findById("key_q"),
+            targetLayerId = buildLayer.id
+        )
+        val layerSwitch = LayoutStudioHelper.createControlFromBinding(
+            CommandCatalog.findById("extra_layer_toggle"),
+            targetLayerId = combatLayer.id,
+            defaultToggleTargetLayerId = buildLayer.id
+        ).copy(
+            layerToggleTargetId = buildLayer.id,
+            layerToggleFallbackId = combatLayer.id,
+            keepSwitchVisible = true
+        )
+        val cancelBtn = LayoutStudioHelper.createControlFromBinding(
+            CommandCatalog.findById("extra_cancel_aim"),
+            targetLayerId = combatLayer.id
+        )
+
+        val profile = ControllerProfile(
+            id = "prof_layers_test",
+            name = "Layered Shooter",
+            gameTitle = "Arena",
+            genre = GameGenre.FPS,
+            controls = listOf(buildBtn, combatBtn, layerSwitch, cancelBtn, invPad),
+            layers = listOf(buildLayer, combatLayer, bgLayer)
+        )
+
+        // Invisible touchpad must always render FIRST (bottom-most Z-order)
+        val allSorted = profile.sortedControlsForRendering()
+        assertEquals(invPad.id, allSorted.first().id)
+        assertEquals(buildBtn.id, allSorted.last().id)
+
+        // Live layer initialization & swap toggle
+        InputBridge.initProfileLayers(profile)
+        val initialVisible = InputBridge.visibleLayerIds.value
+        assertTrue(combatLayer.id in initialVisible)
+        assertFalse(buildLayer.id in initialVisible)
+        assertTrue(com.example.model.LAYER_ID_BG_TOUCHPAD in initialVisible)
+
+        val liveInitialControls = profile.sortedControlsForRendering(visibleLayerIds = initialVisible)
+        assertTrue(liveInitialControls.any { it.id == combatBtn.id })
+        assertFalse(liveInitialControls.any { it.id == buildBtn.id })
+
+        // Pressing Layer Switch enables Build layer and disables fallback Combat layer (while keeping switch reachable)
+        InputBridge.toggleLayer(
+            targetLayerId = buildLayer.id,
+            fallbackLayerId = combatLayer.id,
+            profile = profile
+        )
+        val afterToggle1 = InputBridge.visibleLayerIds.value
+        assertTrue(buildLayer.id in afterToggle1)
+        assertFalse(combatLayer.id in afterToggle1)
+
+        val liveSwappedControls = profile.sortedControlsForRendering(visibleLayerIds = afterToggle1)
+        assertTrue(liveSwappedControls.any { it.id == buildBtn.id })
+        assertFalse(liveSwappedControls.any { it.id == combatBtn.id })
+        assertTrue("Layer switch stays reachable when keepSwitchVisible=true", liveSwappedControls.any { it.id == layerSwitch.id })
+
+        // Pressing Layer Switch again disables Build and re-enables fallback Combat layer
+        InputBridge.toggleLayer(
+            targetLayerId = buildLayer.id,
+            fallbackLayerId = combatLayer.id,
+            profile = profile
+        )
+        val afterToggle2 = InputBridge.visibleLayerIds.value
+        assertFalse(buildLayer.id in afterToggle2)
+        assertTrue(combatLayer.id in afterToggle2)
+
+        // Cancel Aim releases held RMB cleanly and suppresses release-to-fire
+        val rmbBinding = CommandCatalog.findById("mouse_right")
+        InputBridge.pressControl("aim_fire_1", "RMB", rmbBinding)
+        InputBridge.beginAimHold("aim_fire_1", "RMB", rmbBinding)
+        assertTrue(InputBridge.isAimHoldActive.value)
+        assertTrue("aim_fire_1" in InputBridge.pressedControlIds.value)
+
+        InputBridge.cancelActiveAimHolds()
+        assertFalse(InputBridge.isAimHoldActive.value)
+        assertFalse("aim_fire_1" in InputBridge.pressedControlIds.value)
+        assertTrue(InputBridge.consumeCancelledAimHold("aim_fire_1"))
+        assertFalse(InputBridge.consumeCancelledAimHold("aim_fire_1"))
+
+        // Firestore payload keeps exact 11 top-level keys and round-trips layers & Extra controls
+        val payload = CloudLayoutSyncRepository.toCreatePayload("uid_layer_test", profile)
+        val expectedKeys = setOf(
+            "userId", "name", "gameTitle", "genre", "globalOpacity", "gridSnap",
+            "active", "controls", "clientUpdatedAt", "createdAt", "updatedAt"
+        )
+        assertEquals(expectedKeys, payload.keys)
+
+        val restored = CloudLayoutSyncRepository.fromFirestoreDocumentMap("prof_layers_test", payload)
+        assertNotNull(restored)
+        assertTrue(restored!!.layers.any { it.id == com.example.model.LAYER_ID_BG_TOUCHPAD && it.zOrder == -1000 })
+        assertTrue(restored.layers.any { it.id == buildLayer.id && it.name == "Build" && !it.defaultVisible })
+        val restoredSwitch = restored.controls.firstOrNull { it.controlType == ControlType.LAYER_TOGGLE }
+        assertNotNull(restoredSwitch)
+        assertEquals(buildLayer.id, restoredSwitch!!.layerToggleTargetId)
+        assertEquals(combatLayer.id, restoredSwitch.layerToggleFallbackId)
+        assertTrue(restoredSwitch.keepSwitchVisible)
+        val restoredInvPad = restored.controls.firstOrNull { it.controlType == ControlType.INVISIBLE_TOUCHPAD }
+        assertNotNull(restoredInvPad)
+        assertEquals(com.example.model.LAYER_ID_BG_TOUCHPAD, restoredInvPad!!.layerId)
+
+        InputBridge.releaseAll()
+    }
 }
+

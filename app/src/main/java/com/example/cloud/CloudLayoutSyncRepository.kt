@@ -415,7 +415,7 @@ class CloudLayoutSyncRepository(
             "globalOpacity" to profile.globalOpacity.toDouble().coerceIn(0.2, 1.0),
             "gridSnap" to profile.gridSnap,
             "active" to profile.isActive,
-            "controls" to serializeControls(profile.controls),
+            "controls" to serializeControls(profile.controls, profile.resolvedLayers()),
             "clientUpdatedAt" to profile.updatedAt.coerceAtLeast(0L),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -432,7 +432,7 @@ class CloudLayoutSyncRepository(
             "globalOpacity" to profile.globalOpacity.toDouble().coerceIn(0.2, 1.0),
             "gridSnap" to profile.gridSnap,
             "active" to profile.isActive,
-            "controls" to serializeControls(profile.controls),
+            "controls" to serializeControls(profile.controls, profile.resolvedLayers()),
             "clientUpdatedAt" to profile.updatedAt.coerceAtLeast(0L),
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -505,7 +505,7 @@ class CloudLayoutSyncRepository(
             "genre" to profile.genre.name.take(32),
             "globalOpacity" to profile.globalOpacity.toDouble().coerceIn(0.2, 1.0),
             "gridSnap" to profile.gridSnap,
-            "controls" to serializeControls(profile.controls),
+            "controls" to serializeControls(profile.controls, profile.resolvedLayers()),
             "createdAt" to FieldValue.serverTimestamp(),
             "expiresAt" to Timestamp(Date(expiresAtMs))
         )
@@ -527,6 +527,7 @@ class CloudLayoutSyncRepository(
             val controls = rawControls.mapNotNull { entry ->
                 (entry as? Map<*, *>)?.let { mapToControl(it) }
             }.map { it.copy(id = "ctrl_${UUID.randomUUID().toString().take(8)}") }
+            val layers = reconstructLayersFromControlMaps(rawControls, controls)
 
             val profile = ControllerProfile(
                 id = "shared_${UUID.randomUUID().toString().take(8)}",
@@ -534,6 +535,7 @@ class CloudLayoutSyncRepository(
                 gameTitle = gameTitle,
                 genre = genre,
                 controls = controls,
+                layers = layers,
                 globalOpacity = globalOpacity,
                 gridSnap = gridSnap,
                 isActive = false,
@@ -546,7 +548,11 @@ class CloudLayoutSyncRepository(
             )
         }
 
-        fun serializeControls(controls: List<VirtualControl>): List<Map<String, Any>> {
+        fun serializeControls(
+            controls: List<VirtualControl>,
+            layers: List<com.example.model.LayoutLayer> = emptyList()
+        ): List<Map<String, Any>> {
+            val layerById = layers.associateBy { it.id }
             var remainingImageBudget = MAX_COMBINED_IMAGE_BASE64_CHARS
             fun budgetImage(raw: String?): String? {
                 val clean = raw?.takeIf { it.isNotBlank() } ?: return null
@@ -562,7 +568,8 @@ class CloudLayoutSyncRepository(
                     ctrl = ctrl,
                     customImageOverride = budgetImage(ctrl.customImageBase64),
                     customBackgroundOverride = budgetImage(ctrl.customBackgroundBase64),
-                    customStrokeOverride = budgetImage(ctrl.customStrokeBase64)
+                    customStrokeOverride = budgetImage(ctrl.customStrokeBase64),
+                    layerMeta = layerById[ctrl.layerId]
                 )
             }
         }
@@ -571,7 +578,8 @@ class CloudLayoutSyncRepository(
             ctrl: VirtualControl,
             customImageOverride: String? = ctrl.customImageBase64,
             customBackgroundOverride: String? = ctrl.customBackgroundBase64,
-            customStrokeOverride: String? = ctrl.customStrokeBase64
+            customStrokeOverride: String? = ctrl.customStrokeBase64,
+            layerMeta: com.example.model.LayoutLayer? = null
         ): Map<String, Any> {
             val bindingMap = mapOf<String, Any>(
                 "id" to ctrl.binding.id,
@@ -630,6 +638,20 @@ class CloudLayoutSyncRepository(
                     "axisPair" to rb.axisPair.name
                 )
             }
+            result["layerId"] = ctrl.layerId
+            result["keepSwitchVisible"] = ctrl.keepSwitchVisible
+            ctrl.layerToggleTargetId?.takeIf { it.isNotBlank() }?.let {
+                result["layerToggleTargetId"] = it
+            }
+            ctrl.layerToggleFallbackId?.takeIf { it.isNotBlank() }?.let {
+                result["layerToggleFallbackId"] = it
+            }
+            layerMeta?.let { layer ->
+                result["layerName"] = layer.name
+                result["layerZOrder"] = layer.zOrder
+                result["layerDefaultVisible"] = layer.defaultVisible
+                result["layerLocked"] = layer.isLocked
+            }
             ctrl.customBackgroundColorHex?.let { result["customBackgroundColorHex"] = it }
             ctrl.customStrokeColorHex?.let { result["customStrokeColorHex"] = it }
             if (!customImageOverride.isNullOrBlank()) {
@@ -642,6 +664,70 @@ class CloudLayoutSyncRepository(
                 result["customStrokeBase64"] = customStrokeOverride
             }
             return result
+        }
+
+        private fun reconstructLayersFromControlMaps(
+            rawControls: List<*>,
+            controls: List<VirtualControl>
+        ): List<com.example.model.LayoutLayer> {
+            val mapById = linkedMapOf<String, com.example.model.LayoutLayer>()
+            mapById[com.example.model.LAYER_ID_MAIN] = com.example.model.LayoutLayer(
+                id = com.example.model.LAYER_ID_MAIN,
+                name = "Main Layer",
+                zOrder = 0,
+                defaultVisible = true,
+                isLocked = false
+            )
+            rawControls.forEach { entry ->
+                val map = entry as? Map<*, *> ?: return@forEach
+                val layerId = (map["layerId"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
+                val hasExplicitMeta = map.containsKey("layerName") ||
+                    map.containsKey("layerZOrder") ||
+                    map.containsKey("layerDefaultVisible") ||
+                    map.containsKey("layerLocked")
+                if (hasExplicitMeta || layerId !in mapById) {
+                    val defaultZ = if (layerId == com.example.model.LAYER_ID_BG_TOUCHPAD) -1000 else mapById.size
+                    val defaultName = when (layerId) {
+                        com.example.model.LAYER_ID_MAIN -> "Main Layer"
+                        com.example.model.LAYER_ID_BG_TOUCHPAD -> "Touchpad Background"
+                        else -> "Layer ${mapById.size}"
+                    }
+                    mapById[layerId] = com.example.model.LayoutLayer(
+                        id = layerId,
+                        name = (map["layerName"] as? String)?.takeIf { it.isNotBlank() } ?: defaultName,
+                        zOrder = (map["layerZOrder"] as? Number)?.toInt() ?: defaultZ,
+                        defaultVisible = (map["layerDefaultVisible"] as? Boolean) ?: true,
+                        isLocked = (map["layerLocked"] as? Boolean) ?: false,
+                        isBackgroundTouchpadLayer = (layerId == com.example.model.LAYER_ID_BG_TOUCHPAD)
+                    )
+                }
+            }
+            controls.forEach { ctrl ->
+                if (ctrl.controlType == ControlType.INVISIBLE_TOUCHPAD &&
+                    com.example.model.LAYER_ID_BG_TOUCHPAD !in mapById
+                ) {
+                    mapById[com.example.model.LAYER_ID_BG_TOUCHPAD] = com.example.model.LayoutLayer(
+                        id = com.example.model.LAYER_ID_BG_TOUCHPAD,
+                        name = "Touchpad Background",
+                        zOrder = -1000,
+                        defaultVisible = true,
+                        isLocked = false,
+                        isBackgroundTouchpadLayer = true
+                    )
+                }
+                listOfNotNull(ctrl.layerToggleTargetId, ctrl.layerToggleFallbackId)
+                    .filter { it.isNotBlank() && it !in mapById }
+                    .forEach { referencedId ->
+                        mapById[referencedId] = com.example.model.LayoutLayer(
+                            id = referencedId,
+                            name = "Layer ${mapById.size}",
+                            zOrder = mapById.size,
+                            defaultVisible = true,
+                            isLocked = false
+                        )
+                    }
+            }
+            return mapById.values.sortedBy { it.zOrder }
         }
 
         @Suppress("UNCHECKED_CAST")
@@ -661,6 +747,7 @@ class CloudLayoutSyncRepository(
             val controls = rawControls.mapNotNull { entry ->
                 (entry as? Map<*, *>)?.let { mapToControl(it) }
             }
+            val layers = reconstructLayersFromControlMaps(rawControls, controls)
 
             return ControllerProfile(
                 id = documentId,
@@ -668,6 +755,7 @@ class CloudLayoutSyncRepository(
                 gameTitle = gameTitle,
                 genre = genre,
                 controls = controls,
+                layers = layers,
                 globalOpacity = globalOpacity,
                 gridSnap = gridSnap,
                 isActive = isActive,
@@ -699,8 +787,9 @@ class CloudLayoutSyncRepository(
             val dragAimSensitivity = ((map["dragAimSensitivity"] as? Number)?.toFloat() ?: 1.4f).coerceIn(0.4f, 6.0f)
             val dragAimInvertY = (map["dragAimInvertY"] as? Boolean) ?: false
             val customImageBase64 = (map["customImageBase64"] as? String)?.takeIf { it.isNotBlank() }
-            val widthScale = ((map["widthScale"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.45f, 2.6f)
-            val heightScale = ((map["heightScale"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.45f, 2.6f)
+            val maxScale = if (controlType == ControlType.INVISIBLE_TOUCHPAD) 4.5f else 2.6f
+            val widthScale = ((map["widthScale"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.45f, maxScale)
+            val heightScale = ((map["heightScale"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.45f, maxScale)
             val customImageScale = ((map["customImageScale"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.30f, 1.80f)
             val customImageOpacity = ((map["customImageOpacity"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.10f, 1.0f)
             val showBackground = (map["showBackground"] as? Boolean) ?: true
@@ -742,6 +831,16 @@ class CloudLayoutSyncRepository(
             }
             val releasePulseMs = ((map["releasePulseMs"] as? Number)?.toInt() ?: 90).coerceIn(35, 260)
 
+            val layerId = (map["layerId"] as? String)?.takeIf { it.isNotBlank() }
+                ?: if (controlType == ControlType.INVISIBLE_TOUCHPAD) {
+                    com.example.model.LAYER_ID_BG_TOUCHPAD
+                } else {
+                    com.example.model.LAYER_ID_MAIN
+                }
+            val layerToggleTargetId = (map["layerToggleTargetId"] as? String)?.takeIf { it.isNotBlank() }
+            val layerToggleFallbackId = (map["layerToggleFallbackId"] as? String)?.takeIf { it.isNotBlank() }
+            val keepSwitchVisible = (map["keepSwitchVisible"] as? Boolean) ?: true
+
             return VirtualControl(
                 id = id,
                 label = label,
@@ -781,6 +880,10 @@ class CloudLayoutSyncRepository(
                 customStrokeOpacity = customStrokeOpacity,
                 releaseBinding = releaseBinding,
                 releasePulseMs = releasePulseMs,
+                layerId = layerId,
+                layerToggleTargetId = layerToggleTargetId,
+                layerToggleFallbackId = layerToggleFallbackId,
+                keepSwitchVisible = keepSwitchVisible,
                 binding = binding
             )
         }

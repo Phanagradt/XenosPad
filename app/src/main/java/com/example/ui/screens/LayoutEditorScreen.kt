@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restore
@@ -75,6 +76,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +107,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
 import com.example.data.OverlaySettings
+import com.example.input.InputBridge
 import com.example.model.AxisPair
 import com.example.model.BindingDomain
 import com.example.model.ButtonThemePreset
@@ -125,6 +128,7 @@ import com.example.ui.components.CommandPickerSheetContent
 import com.example.ui.components.ControlInspectorSheetContent
 import com.example.ui.components.EditProfileMetaDialog
 import com.example.ui.components.GridSettingsContent
+import com.example.ui.components.LayoutLayersSheetContent
 import com.example.ui.components.LayoutStudioHelper
 import com.example.ui.components.PositionedVirtualControl
 import com.example.ui.theme.GeForceLime
@@ -176,6 +180,14 @@ fun LayoutEditorScreen(
     onApplyThemeToAllButtons: () -> Unit = {},
     onOpenThemeCreator: () -> Unit = {},
     onOpenThemeWorkshop: () -> Unit = {},
+    onSelectEditorLayer: (String) -> Unit = {},
+    onToggleEditorLayerVisibility: (String) -> Unit = {},
+    onAddEditorLayer: (String) -> Unit = {},
+    onRenameEditorLayer: (layerId: String, newName: String) -> Unit = { _, _ -> },
+    onDeleteEditorLayer: (String) -> Unit = {},
+    onToggleLayerDefaultVisible: (String) -> Unit = {},
+    onToggleLayerLocked: (String) -> Unit = {},
+    onMoveEditorLayer: (layerId: String, moveUp: Boolean) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -194,6 +206,7 @@ fun LayoutEditorScreen(
 
     val profile = editorState.profile
     var showAddControlSheet by remember { mutableStateOf(false) }
+    var showLayersSheet by remember { mutableStateOf(false) }
     var showInspectorSheet by remember { mutableStateOf(false) }
     var showCommandRebindSheet by remember { mutableStateOf(false) }
     var showGridDialog by remember { mutableStateOf(false) }
@@ -202,6 +215,7 @@ fun LayoutEditorScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var hideFloatingTools by remember { mutableStateOf(false) }
+    val liveVisibleLayerIds by InputBridge.visibleLayerIds.collectAsState()
 
     val editorBgPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -317,8 +331,31 @@ fun LayoutEditorScreen(
             }
         }
 
-        // Virtual controls positioned across 100% of true fullscreen canvas
-        profile.controls.forEach { control ->
+        // Virtual controls positioned across 100% of true fullscreen canvas in proper Z-order (layers)
+        val resolvedLayers = remember(profile.layers, profile.controls) { profile.resolvedLayers() }
+        val lockedLayerIds = remember(resolvedLayers) {
+            resolvedLayers.filter { it.isLocked }.map { it.id }.toSet()
+        }
+        val renderedControls = remember(
+            profile,
+            editorState.isPlayTestMode,
+            editorState.editorHiddenLayerIds,
+            liveVisibleLayerIds
+        ) {
+            if (editorState.isPlayTestMode) {
+                profile.sortedControlsForRendering(
+                    visibleLayerIds = liveVisibleLayerIds,
+                    isEditMode = false
+                )
+            } else {
+                profile.sortedControlsForRendering(
+                    editorHiddenLayerIds = editorState.editorHiddenLayerIds,
+                    isEditMode = true
+                )
+            }
+        }
+        renderedControls.forEach { control ->
+            val ctrlLayerId = profile.effectiveLayerIdFor(control)
             PositionedVirtualControl(
                 control = control,
                 containerWidthPx = widthPx,
@@ -330,6 +367,8 @@ fun LayoutEditorScreen(
                 isSelected = control.id == editorState.selectedControlId,
                 isPressed = control.id in pressedIds,
                 isToggled = control.id in toggledIds,
+                isLocked = !editorState.isPlayTestMode && (ctrlLayerId in lockedLayerIds),
+                activeProfile = profile,
                 onSelect = { onSelectControl(control.id) },
                 onCommitPercent = { xPct, yPct ->
                     onCommitControlPercent(control.id, xPct, yPct)
@@ -415,6 +454,18 @@ fun LayoutEditorScreen(
                                 .testTag("editor_add_control_button")
                         ) {
                             Icon(Icons.Default.Add, contentDescription = "Add Control", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(
+                            onClick = { showLayersSheet = true },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("editor_layers_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Layers,
+                                contentDescription = "Layers",
+                                tint = if (resolvedLayers.size > 1) GeForceLime else TacticalCyan
+                            )
                         }
                         IconButton(
                             onClick = { showGridDialog = true },
@@ -570,14 +621,19 @@ fun LayoutEditorScreen(
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = { showCommandRebindSheet = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .height(38.dp)
-                            .testTag("editor_rebind_button")
-                    ) {
-                        Text("Bind", fontSize = 12.sp)
+                    val isSpecialExtraControl = selected.controlType == ControlType.INVISIBLE_TOUCHPAD ||
+                        selected.controlType == ControlType.CANCEL_AIM ||
+                        selected.controlType == ControlType.LAYER_TOGGLE
+                    if (!isSpecialExtraControl) {
+                        OutlinedButton(
+                            onClick = { showCommandRebindSheet = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("editor_rebind_button")
+                        ) {
+                            Text("Bind", fontSize = 12.sp)
+                        }
                     }
 
                     OutlinedButton(
@@ -589,7 +645,7 @@ fun LayoutEditorScreen(
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Style", fontSize = 12.sp)
+                        Text(if (isSpecialExtraControl) "Setup" else "Style", fontSize = 12.sp)
                     }
 
                     IconButton(
@@ -639,6 +695,28 @@ fun LayoutEditorScreen(
                     onAddControl(type, binding)
                     showAddControlSheet = false
                 }
+            )
+        }
+    }
+
+    if (showLayersSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showLayersSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            LayoutLayersSheetContent(
+                profile = profile,
+                activeLayerId = editorState.activeEditorLayerId,
+                editorHiddenLayerIds = editorState.editorHiddenLayerIds,
+                onSelectActiveLayer = onSelectEditorLayer,
+                onAddLayer = onAddEditorLayer,
+                onRenameLayer = onRenameEditorLayer,
+                onDeleteLayer = onDeleteEditorLayer,
+                onToggleEditorVisibility = onToggleEditorLayerVisibility,
+                onToggleDefaultVisible = onToggleLayerDefaultVisible,
+                onToggleLocked = onToggleLayerLocked,
+                onMoveLayer = onMoveEditorLayer,
+                onClose = { showLayersSheet = false }
             )
         }
     }
@@ -728,7 +806,8 @@ fun LayoutEditorScreen(
                     onMirrorControl()
                     showInspectorSheet = false
                 },
-                onClose = { showInspectorSheet = false }
+                onClose = { showInspectorSheet = false },
+                availableLayers = profile.resolvedLayers()
             )
         }
     }

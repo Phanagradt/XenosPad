@@ -104,8 +104,33 @@ object CommandCatalog {
         InputBinding("combo_ctrl_r", BindingDomain.COMBO, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.META_CTRL_ON, "CTRL+R", "Tactical Reset (Ctrl+R)")
     )
 
+    val extraCommands: List<InputBinding> = listOf(
+        InputBinding(
+            id = "extra_invisible_touchpad",
+            domain = BindingDomain.EXTRA,
+            primaryKeyCode = KeyEvent.KEYCODE_UNKNOWN,
+            codeLabel = "CAM AREA",
+            commandTitle = "Invisible Touchpad (Background Camera Turn Area)",
+            axisPair = AxisPair.TOUCHPAD_INVISIBLE
+        ),
+        InputBinding(
+            id = "extra_cancel_aim",
+            domain = BindingDomain.EXTRA,
+            primaryKeyCode = KeyEvent.KEYCODE_UNKNOWN,
+            codeLabel = "✕",
+            commandTitle = "Cancel (Stops Hold-to-Aim / Release-to-Fire without shooting)"
+        ),
+        InputBinding(
+            id = "extra_layer_toggle",
+            domain = BindingDomain.EXTRA,
+            primaryKeyCode = KeyEvent.KEYCODE_UNKNOWN,
+            codeLabel = "LAYER",
+            commandTitle = "Layer Switch (Enable / Disable Layout Layers in live game)"
+        )
+    )
+
     val allCommands: List<InputBinding> =
-        controllerCommands + mouseCommands + analogCommands + keyboardCommands + comboCommands
+        controllerCommands + mouseCommands + analogCommands + keyboardCommands + comboCommands + extraCommands
 
     val singleButtonCommands: List<InputBinding> =
         controllerCommands + keyboardCommands

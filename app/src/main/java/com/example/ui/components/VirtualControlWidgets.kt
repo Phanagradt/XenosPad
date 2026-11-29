@@ -17,9 +17,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,12 +41,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -58,6 +68,7 @@ import com.example.model.CommandCatalog
 import com.example.model.ControlShape
 import com.example.model.ControlType
 import com.example.model.ControllerNotation
+import com.example.model.ControllerProfile
 import com.example.model.TouchpadMode
 import com.example.model.TriggerBehavior
 import com.example.model.VirtualControl
@@ -75,6 +86,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 fun computeControlDimensionsDp(control: VirtualControl): Pair<Float, Float> {
+    val isBgPad = control.controlType == ControlType.INVISIBLE_TOUCHPAD
     val baseW = when (control.shape) {
         ControlShape.PILL -> control.sizeDp * 1.45f
         ControlShape.PADDLE -> control.sizeDp * 1.35f
@@ -89,8 +101,10 @@ fun computeControlDimensionsDp(control: VirtualControl): Pair<Float, Float> {
         ControlShape.TOUCHPAD_RECT -> control.sizeDp
         else -> control.sizeDp
     }
-    val w = (baseW * control.widthScale.coerceIn(0.45f, 2.6f)).coerceIn(30f, 360f)
-    val h = (baseH * control.heightScale.coerceIn(0.45f, 2.6f)).coerceIn(30f, 360f)
+    val maxScale = if (isBgPad) 4.5f else 2.6f
+    val maxDim = if (isBgPad) 960f else 360f
+    val w = (baseW * control.widthScale.coerceIn(0.45f, maxScale)).coerceIn(30f, maxDim)
+    val h = (baseH * control.heightScale.coerceIn(0.45f, maxScale)).coerceIn(30f, maxDim)
     return w to h
 }
 
@@ -98,16 +112,14 @@ fun buildControlBadgeText(
     control: VirtualControl,
     displayCode: String,
     isToggled: Boolean
-): String = buildString {
-    if (control.label.isNotBlank() && control.label != displayCode) append(displayCode)
-    if (control.behavior == TriggerBehavior.TURBO) {
-        if (isNotEmpty()) append(" • ")
-        append("${control.turboRateHz}Hz")
-    } else if (control.behavior == TriggerBehavior.HOLD_AIM_RELEASE_FIRE) {
-        val fireLabel = (control.releaseBinding ?: InputBridge.defaultReleaseFireBindingFor(control.binding)).codeLabel
-        if (isNotEmpty()) append(" → ")
-        append(fireLabel)
+): String {
+    if (control.controlType == ControlType.CANCEL_AIM ||
+        control.controlType == ControlType.LAYER_TOGGLE ||
+        control.controlType == ControlType.INVISIBLE_TOUCHPAD
+    ) {
+        return ""
     }
+    return if (control.label.isNotBlank() && control.label != displayCode) displayCode else ""
 }
 
 @Composable
@@ -122,11 +134,13 @@ fun VirtualControlCanvasItem(
     isToggled: Boolean,
     onSelect: () -> Unit,
     onDragDelta: (dxPx: Float, dyPx: Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeProfile: ControllerProfile? = null
 ) {
     val view = LocalView.current
     val currentVibration by rememberUpdatedState(vibrationMode)
     val currentControl by rememberUpdatedState(control)
+    val currentProfile by rememberUpdatedState(activeProfile)
 
     val effectiveAlpha = (control.opacity * globalOpacity).coerceIn(0.18f, 1.0f)
     val accentColor = Color(control.accent.hex)
@@ -151,10 +165,27 @@ fun VirtualControlCanvasItem(
     val widthDp = widthDpRaw.dp
     val heightDp = heightDpRaw.dp
 
+    if (control.controlType == ControlType.CANCEL_AIM && !isEditMode) {
+        val isAimHoldActive by InputBridge.isAimHoldActive.collectAsState()
+        if (!isAimHoldActive) {
+            DisposableEffect(control.id) {
+                InputBridge.unregisterCancelZone(control.id)
+                onDispose { InputBridge.unregisterCancelZone(control.id) }
+            }
+            return
+        }
+    }
+
+    val boxAlpha = when {
+        control.controlType == ControlType.INVISIBLE_TOUCHPAD && !isEditMode -> 1f
+        isEditMode -> 0.96f
+        else -> effectiveAlpha
+    }
+
     Box(
         modifier = modifier
             .size(width = widthDp, height = heightDp)
-            .alpha(if (isEditMode) 0.96f else effectiveAlpha)
+            .alpha(boxAlpha)
             .testTag("virtual_control_${control.id}"),
         contentAlignment = Alignment.Center
     ) {
@@ -173,7 +204,36 @@ fun VirtualControlCanvasItem(
                     control = control,
                     accentColor = accentColor,
                     isEditMode = isEditMode,
-                    isSelected = isSelected
+                    isSelected = isSelected,
+                    isInvisibleBackground = false
+                )
+            }
+            ControlType.INVISIBLE_TOUCHPAD -> {
+                TouchpadSurface(
+                    control = control,
+                    accentColor = accentColor,
+                    isEditMode = isEditMode,
+                    isSelected = isSelected,
+                    isInvisibleBackground = true
+                )
+            }
+            ControlType.CANCEL_AIM -> {
+                CancelAimButtonSurface(
+                    control = control,
+                    accentColor = accentColor,
+                    isEditMode = isEditMode,
+                    isSelected = isSelected,
+                    vibrationMode = currentVibration
+                )
+            }
+            ControlType.LAYER_TOGGLE -> {
+                LayerToggleButtonSurface(
+                    control = control,
+                    accentColor = accentColor,
+                    isEditMode = isEditMode,
+                    isSelected = isSelected,
+                    vibrationMode = currentVibration,
+                    activeProfile = currentProfile
                 )
             }
             ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> {
@@ -269,6 +329,7 @@ private fun ActionButtonSurface(
 ) {
     val density = LocalDensity.current
     var isLocallyPressed by remember(control.id) { mutableStateOf(false) }
+    var buttonOriginInRoot by remember(control.id) { mutableStateOf(Offset.Zero) }
     val active = isPressed || isLocallyPressed || isToggled
     val fillAlpha = if (active) 0.42f else 0.16f
     val borderColor = if (active) accentColor else accentColor.copy(alpha = 0.72f)
@@ -280,6 +341,7 @@ private fun ActionButtonSurface(
     val touchModifier = if (!isEditMode) {
         Modifier.pointerInput(
             control.id,
+            control.behavior,
             control.dragToAimEnabled,
             control.dragAimMode,
             control.dragAimSensitivity,
@@ -291,6 +353,15 @@ private fun ActionButtonSurface(
                 down.consume()
                 isLocallyPressed = true
                 InputBridge.beginOverlayTouch()
+                val supportsCancel = latestControl.dragToAimEnabled ||
+                    latestControl.behavior == TriggerBehavior.HOLD_AIM_RELEASE_FIRE
+                if (supportsCancel) {
+                    InputBridge.beginAimHold(
+                        controlId = latestControl.id,
+                        sourceLabel = latestControl.label,
+                        binding = latestControl.binding
+                    )
+                }
                 latestOnPressStart()
 
                 val dragEnabled = latestControl.dragToAimEnabled
@@ -300,6 +371,7 @@ private fun ActionButtonSurface(
                 var netDx = 0f
                 var netDy = 0f
                 var didAimMove = false
+                var hoveringCancel = false
 
                 try {
                     while (true) {
@@ -309,6 +381,16 @@ private fun ActionButtonSurface(
                             break
                         }
                         tracked.consume()
+
+                        if (supportsCancel) {
+                            val rootX = buttonOriginInRoot.x + tracked.position.x
+                            val rootY = buttonOriginInRoot.y + tracked.position.y
+                            val nowHovering = InputBridge.isPointInCancelZone(rootX, rootY)
+                            if (nowHovering != hoveringCancel) {
+                                hoveringCancel = nowHovering
+                                InputBridge.setHoveringCancelZone(nowHovering)
+                            }
+                        }
 
                         if (dragEnabled) {
                             val dx = tracked.position.x - prevPos.x
@@ -365,9 +447,21 @@ private fun ActionButtonSurface(
                     }
                 } finally {
                     isLocallyPressed = false
+                    if (hoveringCancel) {
+                        InputBridge.setHoveringCancelZone(false)
+                        InputBridge.cancelActiveAimHolds()
+                    }
+                    val wasCancelled = if (supportsCancel) {
+                        InputBridge.consumeCancelledAimHold(latestControl.id)
+                    } else {
+                        false
+                    }
+                    if (supportsCancel) {
+                        InputBridge.endAimHold(latestControl.id)
+                    }
                     if (dragEnabled && didAimMove) {
                         if (dragMode == TouchpadMode.MOUSE) {
-                            if (!InputBridge.hasWebInputSink()) {
+                            if (!wasCancelled && !InputBridge.hasWebInputSink()) {
                                 InputBridge.commitTouchpadFlickSwipe(
                                     sourceLabel = "${latestControl.label} Aim",
                                     totalDeltaXPx = netDx,
@@ -389,7 +483,9 @@ private fun ActionButtonSurface(
                             )
                         }
                     }
-                    latestOnPressEnd()
+                    if (!wasCancelled) {
+                        latestOnPressEnd()
+                    }
                     InputBridge.endOverlayTouch()
                 }
             }
@@ -417,6 +513,9 @@ private fun ActionButtonSurface(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                buttonOriginInRoot = coords.positionInRoot()
+            }
             .then(touchModifier),
         contentAlignment = Alignment.Center
     ) {
@@ -1048,7 +1147,8 @@ private fun TouchpadSurface(
     control: VirtualControl,
     accentColor: Color,
     isEditMode: Boolean,
-    isSelected: Boolean
+    isSelected: Boolean,
+    isInvisibleBackground: Boolean = false
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -1321,139 +1421,482 @@ private fun TouchpadSurface(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val corner = CornerRadius(18.dp.toPx(), 18.dp.toPx())
-            val activeGlow = isSwiping || isCoasting
-            val strokePx = if (activeGlow || isSelected) 2.2.dp.toPx() else 1.2.dp.toPx()
-            val bgAlpha = when {
-                isPassThrough && !isEditMode -> 0.14f
-                activeGlow -> 0.42f
-                else -> 0.28f
+        if (!isInvisibleBackground) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val corner = CornerRadius(18.dp.toPx(), 18.dp.toPx())
+                val activeGlow = isSwiping || isCoasting
+                val strokePx = if (activeGlow || isSelected) 2.2.dp.toPx() else 1.2.dp.toPx()
+                val bgAlpha = when {
+                    isPassThrough && !isEditMode -> 0.14f
+                    activeGlow -> 0.42f
+                    else -> 0.28f
+                }
+
+                drawRoundRect(
+                    color = Color(0xFF0A1019).copy(alpha = bgAlpha),
+                    topLeft = Offset(strokePx, strokePx),
+                    size = Size(size.width - strokePx * 2, size.height - strokePx * 2),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = accentColor.copy(alpha = if (activeGlow || isSelected) 0.78f else 0.42f),
+                    topLeft = Offset(strokePx, strokePx),
+                    size = Size(size.width - strokePx * 2, size.height - strokePx * 2),
+                    cornerRadius = corner,
+                    style = Stroke(width = strokePx)
+                )
+
+                // Subtle trackpad crosshair
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                drawLine(
+                    color = accentColor.copy(alpha = 0.15f),
+                    start = Offset(cx - 16.dp.toPx(), cy),
+                    end = Offset(cx + 16.dp.toPx(), cy),
+                    strokeWidth = 1.dp.toPx()
+                )
+                drawLine(
+                    color = accentColor.copy(alpha = 0.15f),
+                    start = Offset(cx, cy - 16.dp.toPx()),
+                    end = Offset(cx, cy + 16.dp.toPx()),
+                    strokeWidth = 1.dp.toPx()
+                )
+
+                if (isSwiping && !isPassThrough) {
+                    if (!isMouseFlickMode) {
+                        // Floating Right Analog Stick ring + deadzone + puck
+                        drawCircle(
+                            color = Color(0xFF0C121B).copy(alpha = 0.46f),
+                            radius = stickRadiusPx,
+                            center = anchorPos
+                        )
+                        drawCircle(
+                            color = accentColor.copy(alpha = 0.65f),
+                            radius = stickRadiusPx,
+                            center = anchorPos,
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
+                        drawCircle(
+                            color = accentColor.copy(alpha = 0.24f),
+                            radius = stickRadiusPx * control.deadzone.coerceIn(0.05f, 0.45f),
+                            center = anchorPos,
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                        drawLine(
+                            color = accentColor.copy(alpha = 0.65f),
+                            start = anchorPos,
+                            end = fingerPos,
+                            strokeWidth = 2.dp.toPx()
+                        )
+                        drawCircle(
+                            color = Color(0xFF1A2434).copy(alpha = 0.92f),
+                            radius = 18.dp.toPx(),
+                            center = fingerPos
+                        )
+                        drawCircle(
+                            color = accentColor.copy(alpha = 0.45f),
+                            radius = 18.dp.toPx(),
+                            center = fingerPos
+                        )
+                        drawCircle(
+                            color = accentColor,
+                            radius = 18.dp.toPx(),
+                            center = fingerPos,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    } else {
+                        drawCircle(
+                            color = accentColor.copy(alpha = 0.26f),
+                            radius = 22.dp.toPx(),
+                            center = fingerPos
+                        )
+                        drawCircle(
+                            color = accentColor,
+                            radius = 11.dp.toPx(),
+                            center = fingerPos,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                }
             }
 
-            drawRoundRect(
-                color = Color(0xFF0A1019).copy(alpha = bgAlpha),
-                topLeft = Offset(strokePx, strokePx),
-                size = Size(size.width - strokePx * 2, size.height - strokePx * 2),
-                cornerRadius = corner
-            )
-            drawRoundRect(
-                color = accentColor.copy(alpha = if (activeGlow || isSelected) 0.78f else 0.42f),
-                topLeft = Offset(strokePx, strokePx),
-                size = Size(size.width - strokePx * 2, size.height - strokePx * 2),
-                cornerRadius = corner,
-                style = Stroke(width = strokePx)
-            )
+            if (control.label.isNotBlank()) {
+                Text(
+                    text = control.label,
+                    color = Color(0xFFF0F4FA).copy(alpha = if (isEditMode || isSwiping || isCoasting) 0.9f else 0.55f),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp)
+                )
+            }
+        } else if (isEditMode) {
+            // Invisible Touchpad in Edit Mode ONLY: clean dashed camera zone outline, 100% invisible during live play
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val corner = CornerRadius(18.dp.toPx(), 18.dp.toPx())
+                val strokePx = if (isSelected) 2.dp.toPx() else 1.4.dp.toPx()
+                drawRoundRect(
+                    color = accentColor.copy(alpha = if (isSelected) 0.14f else 0.07f),
+                    topLeft = Offset(strokePx, strokePx),
+                    size = Size(size.width - strokePx * 2, size.height - strokePx * 2),
+                    cornerRadius = corner
+                )
+                drawRoundRect(
+                    color = accentColor.copy(alpha = if (isSelected) 0.85f else 0.50f),
+                    topLeft = Offset(strokePx, strokePx),
+                    size = Size(size.width - strokePx * 2, size.height - strokePx * 2),
+                    cornerRadius = corner,
+                    style = Stroke(
+                        width = strokePx,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                    )
+                )
+                // Subtle center crosshair for camera area placement
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                drawLine(
+                    color = accentColor.copy(alpha = 0.32f),
+                    start = Offset(cx - 14.dp.toPx(), cy),
+                    end = Offset(cx + 14.dp.toPx(), cy),
+                    strokeWidth = 1.2.dp.toPx()
+                )
+                drawLine(
+                    color = accentColor.copy(alpha = 0.32f),
+                    start = Offset(cx, cy - 14.dp.toPx()),
+                    end = Offset(cx, cy + 14.dp.toPx()),
+                    strokeWidth = 1.2.dp.toPx()
+                )
+            }
+        }
+    }
+}
 
-            // Subtle trackpad crosshair
-            val cx = size.width / 2f
-            val cy = size.height / 2f
-            drawLine(
-                color = accentColor.copy(alpha = 0.15f),
-                start = Offset(cx - 16.dp.toPx(), cy),
-                end = Offset(cx + 16.dp.toPx(), cy),
-                strokeWidth = 1.dp.toPx()
-            )
-            drawLine(
-                color = accentColor.copy(alpha = 0.15f),
-                start = Offset(cx, cy - 16.dp.toPx()),
-                end = Offset(cx, cy + 16.dp.toPx()),
-                strokeWidth = 1.dp.toPx()
-            )
+@Composable
+private fun CancelAimButtonSurface(
+    control: VirtualControl,
+    accentColor: Color,
+    isEditMode: Boolean,
+    isSelected: Boolean,
+    vibrationMode: VibrationMode
+) {
+    val view = LocalView.current
+    val latestVibration by rememberUpdatedState(vibrationMode)
+    val latestControl by rememberUpdatedState(control)
+    val isHovering by InputBridge.isHoveringCancelZone.collectAsState()
+    var isLocallyPressed by remember(control.id) { mutableStateOf(false) }
 
-            if (isSwiping && !isPassThrough) {
-                if (!isMouseFlickMode) {
-                    // Floating Right Analog Stick ring + deadzone + puck
+    DisposableEffect(control.id, isEditMode) {
+        onDispose {
+            InputBridge.unregisterCancelZone(control.id)
+        }
+    }
+
+    val active = isLocallyPressed || (!isEditMode && isHovering)
+    val clipShape = remember(control.shape) { shapeForControl(control.shape) }
+    val resolvedBgBaseColor = control.customBackgroundColorHex?.let { Color(it) } ?: Color(0xFF1A0E14)
+    val resolvedStrokeColor = control.customStrokeColorHex?.let { Color(it) } ?: accentColor
+    val customBitmap = remember(control.customImageBase64) {
+        ButtonImageCodec.decodeBase64ToImageBitmap(control.customImageBase64)
+    }
+
+    val touchModifier = if (!isEditMode) {
+        Modifier.pointerInput(control.id) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val pointerId = down.id
+                down.consume()
+                isLocallyPressed = true
+                InputBridge.beginOverlayTouch()
+                SystemIntegrations.performKeyHaptic(
+                    view = view,
+                    vibrationMode = latestVibration,
+                    controlEnabled = latestControl.hapticOnPress
+                )
+                InputBridge.cancelActiveAimHolds()
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pointer = event.changes.firstOrNull { it.id == pointerId }
+                        if (pointer == null || !pointer.pressed) break
+                        pointer.consume()
+                    }
+                } finally {
+                    isLocallyPressed = false
+                    InputBridge.endOverlayTouch()
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                if (!isEditMode) {
+                    val b = coords.boundsInRoot()
+                    InputBridge.registerCancelZone(control.id, b.left, b.top, b.right, b.bottom)
+                }
+            }
+            .graphicsLayer {
+                val scale = if (active) 1.12f else 1f
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(touchModifier),
+        contentAlignment = Alignment.Center
+    ) {
+        if (control.showBackground || control.showStroke) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val baseStrokePx = control.strokeWidthDp.coerceIn(0.5f, 6.0f).dp.toPx()
+                val strokePx = if (active) (baseStrokePx + 1.2.dp.toPx()) else baseStrokePx
+                val radius = (size.minDimension / 2f) - strokePx * 0.5f
+                if (control.showBackground) {
                     drawCircle(
-                        color = Color(0xFF0C121B).copy(alpha = 0.46f),
-                        radius = stickRadiusPx,
-                        center = anchorPos
+                        color = resolvedBgBaseColor.copy(alpha = if (active) 0.88f else 0.78f),
+                        radius = radius
                     )
                     drawCircle(
-                        color = accentColor.copy(alpha = 0.65f),
-                        radius = stickRadiusPx,
-                        center = anchorPos,
-                        style = Stroke(width = 1.6.dp.toPx())
+                        color = accentColor.copy(alpha = if (active) 0.45f else 0.22f),
+                        radius = radius
                     )
+                }
+                if (control.showStroke) {
                     drawCircle(
-                        color = accentColor.copy(alpha = 0.24f),
-                        radius = stickRadiusPx * control.deadzone.coerceIn(0.05f, 0.45f),
-                        center = anchorPos,
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-                    drawLine(
-                        color = accentColor.copy(alpha = 0.65f),
-                        start = anchorPos,
-                        end = fingerPos,
-                        strokeWidth = 2.dp.toPx()
-                    )
-                    drawCircle(
-                        color = Color(0xFF1A2434).copy(alpha = 0.92f),
-                        radius = 18.dp.toPx(),
-                        center = fingerPos
-                    )
-                    drawCircle(
-                        color = accentColor.copy(alpha = 0.45f),
-                        radius = 18.dp.toPx(),
-                        center = fingerPos
-                    )
-                    drawCircle(
-                        color = accentColor,
-                        radius = 18.dp.toPx(),
-                        center = fingerPos,
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                } else {
-                    drawCircle(
-                        color = accentColor.copy(alpha = 0.26f),
-                        radius = 22.dp.toPx(),
-                        center = fingerPos
-                    )
-                    drawCircle(
-                        color = accentColor,
-                        radius = 11.dp.toPx(),
-                        center = fingerPos,
-                        style = Stroke(width = 2.dp.toPx())
+                        color = if (active) Color.White else resolvedStrokeColor.copy(alpha = 0.88f),
+                        radius = radius,
+                        style = Stroke(width = strokePx)
                     )
                 }
             }
         }
 
-        if (control.label.isNotBlank() || isEditMode) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+        if (customBitmap != null) {
+            Image(
+                bitmap = customBitmap,
+                contentDescription = "Cancel Aim",
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp)
+                    .fillMaxSize()
+                    .padding(6.dp)
+                    .clip(clipShape)
+            )
+        } else {
+            // Crisp X mark logo
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp)
             ) {
-                val modeSuffix = when {
-                    isPassThrough -> "PASS"
-                    isMouseFlickMode -> if (isCoasting) "FLICK" else "MOUSE"
-                    else -> "R-STICK"
-                }
-                val prefix = if (control.label.isNotBlank()) "${control.label} • " else ""
-                Text(
-                    text = if (isSwiping || isCoasting) {
-                        val dirH = when {
-                            normX > 0.22f -> "▶"
-                            normX < -0.22f -> "◀"
-                            else -> ""
-                        }
-                        val dirV = when {
-                            normY > 0.22f -> "▼"
-                            normY < -0.22f -> "▲"
-                            else -> ""
-                        }
-                        "$prefix$modeSuffix $dirH$dirV".trim()
-                    } else {
-                        "$prefix$modeSuffix"
-                    },
-                    color = Color(0xFFF0F4FA).copy(alpha = if (isEditMode || isSwiping || isCoasting) 0.9f else 0.55f),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
+                val strokeW = (size.minDimension * 0.14f).coerceIn(2.6.dp.toPx(), 6.dp.toPx())
+                val inset = strokeW * 0.6f
+                val xColor = if (active) Color.White else Color(0xFFFFE4EA)
+                drawLine(
+                    color = xColor,
+                    start = Offset(inset, inset),
+                    end = Offset(size.width - inset, size.height - inset),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = xColor,
+                    start = Offset(size.width - inset, inset),
+                    end = Offset(inset, size.height - inset),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
                 )
             }
+        }
+
+        if (control.label.isNotBlank()) {
+            Text(
+                text = control.label,
+                color = Color.White,
+                fontFamily = SpaceGroteskFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LayerToggleButtonSurface(
+    control: VirtualControl,
+    accentColor: Color,
+    isEditMode: Boolean,
+    isSelected: Boolean,
+    vibrationMode: VibrationMode,
+    activeProfile: ControllerProfile?
+) {
+    val view = LocalView.current
+    val latestVibration by rememberUpdatedState(vibrationMode)
+    val latestControl by rememberUpdatedState(control)
+    val latestProfile by rememberUpdatedState(activeProfile)
+    val visibleLayerIds by InputBridge.visibleLayerIds.collectAsState()
+    var isLocallyPressed by remember(control.id) { mutableStateOf(false) }
+
+    val targetEnabled = !isEditMode &&
+        !control.layerToggleTargetId.isNullOrBlank() &&
+        control.layerToggleTargetId in visibleLayerIds
+    val active = isLocallyPressed || targetEnabled
+    val clipShape = remember(control.shape) { shapeForControl(control.shape) }
+    val resolvedBgBaseColor = control.customBackgroundColorHex?.let { Color(it) } ?: Color(0xFF0E141E)
+    val resolvedStrokeColor = control.customStrokeColorHex?.let { Color(it) } ?: accentColor
+    val customBitmap = remember(control.customImageBase64) {
+        ButtonImageCodec.decodeBase64ToImageBitmap(control.customImageBase64)
+    }
+
+    val touchModifier = if (!isEditMode) {
+        Modifier.pointerInput(control.id, control.layerToggleTargetId, control.layerToggleFallbackId) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val pointerId = down.id
+                down.consume()
+                isLocallyPressed = true
+                InputBridge.beginOverlayTouch()
+                SystemIntegrations.performKeyHaptic(
+                    view = view,
+                    vibrationMode = latestVibration,
+                    controlEnabled = latestControl.hapticOnPress
+                )
+                val targetId = latestControl.layerToggleTargetId
+                if (!targetId.isNullOrBlank()) {
+                    InputBridge.toggleLayer(
+                        targetLayerId = targetId,
+                        fallbackLayerId = latestControl.layerToggleFallbackId,
+                        profile = latestProfile
+                    )
+                }
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pointer = event.changes.firstOrNull { it.id == pointerId }
+                        if (pointer == null || !pointer.pressed) break
+                        pointer.consume()
+                    }
+                } finally {
+                    isLocallyPressed = false
+                    InputBridge.endOverlayTouch()
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(touchModifier),
+        contentAlignment = Alignment.Center
+    ) {
+        if (control.showBackground || control.showStroke) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val baseStrokePx = control.strokeWidthDp.coerceIn(0.5f, 6.0f).dp.toPx()
+                val strokePx = if (active) (baseStrokePx + 1.0.dp.toPx()) else baseStrokePx
+                val fillAlpha = if (active) 0.40f else 0.16f
+                val borderCol = if (active) resolvedStrokeColor else resolvedStrokeColor.copy(alpha = 0.78f)
+                when (control.shape) {
+                    ControlShape.CIRCLE, ControlShape.RING -> {
+                        val r = (size.minDimension / 2f) - strokePx * 0.5f
+                        if (control.showBackground) {
+                            drawCircle(color = resolvedBgBaseColor.copy(alpha = 0.78f), radius = r)
+                            drawCircle(color = accentColor.copy(alpha = fillAlpha), radius = r)
+                        }
+                        if (control.showStroke) {
+                            drawCircle(color = borderCol, radius = r, style = Stroke(width = strokePx))
+                        }
+                    }
+                    ControlShape.HEX -> {
+                        val path = buildHexagonPath(size.width, size.height, strokePx * 0.5f)
+                        if (control.showBackground) {
+                            drawPath(path, resolvedBgBaseColor.copy(alpha = 0.78f))
+                            drawPath(path, accentColor.copy(alpha = fillAlpha))
+                        }
+                        if (control.showStroke) {
+                            drawPath(path, borderCol, style = Stroke(width = strokePx))
+                        }
+                    }
+                    else -> {
+                        val corner = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                        val inset = strokePx * 0.5f
+                        if (control.showBackground) {
+                            drawRoundRect(
+                                color = resolvedBgBaseColor.copy(alpha = 0.78f),
+                                topLeft = Offset(inset, inset),
+                                size = Size(size.width - inset * 2, size.height - inset * 2),
+                                cornerRadius = corner
+                            )
+                            drawRoundRect(
+                                color = accentColor.copy(alpha = fillAlpha),
+                                topLeft = Offset(inset, inset),
+                                size = Size(size.width - inset * 2, size.height - inset * 2),
+                                cornerRadius = corner
+                            )
+                        }
+                        if (control.showStroke) {
+                            drawRoundRect(
+                                color = borderCol,
+                                topLeft = Offset(inset, inset),
+                                size = Size(size.width - inset * 2, size.height - inset * 2),
+                                cornerRadius = corner,
+                                style = Stroke(width = strokePx)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (customBitmap != null) {
+            Image(
+                bitmap = customBitmap,
+                contentDescription = control.label.ifBlank { "Layer Switch" },
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+                    .clip(clipShape)
+            )
+        } else if (control.label.isNotBlank()) {
+            Text(
+                text = control.label,
+                color = if (active) Color.White else Color(0xFFF0F4FA),
+                fontFamily = SpaceGroteskFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (control.label.length > 4) 11.sp else 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.Layers,
+                contentDescription = "Layer Switch",
+                tint = if (active) Color.White else Color(0xFFF0F4FA),
+                modifier = Modifier.size((control.sizeDp * 0.42f).coerceIn(18f, 34f).dp)
+            )
+        }
+
+        if (targetEnabled && !isEditMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF8CE000))
+            )
         }
     }
 }
@@ -1500,12 +1943,15 @@ fun PositionedVirtualControl(
     onSelect: () -> Unit,
     onDragDelta: (dxPx: Float, dyPx: Float) -> Unit = { _, _ -> },
     onCommitPercent: (xPercent: Float, yPercent: Float) -> Unit = { _, _ -> },
-    onResizeScales: ((widthScale: Float, heightScale: Float) -> Unit)? = null
+    onResizeScales: ((widthScale: Float, heightScale: Float) -> Unit)? = null,
+    isLocked: Boolean = false,
+    activeProfile: ControllerProfile? = null
 ) {
     val density = LocalDensity.current
+    val maxScale = if (control.controlType == ControlType.INVISIBLE_TOUCHPAD) 4.5f else 2.6f
     val (widthDp, heightDp) = computeControlDimensionsDp(control)
-    val baseWNoScale = (widthDp / control.widthScale.coerceIn(0.45f, 2.6f)).coerceAtLeast(32f)
-    val baseHNoScale = (heightDp / control.heightScale.coerceIn(0.45f, 2.6f)).coerceAtLeast(32f)
+    val baseWNoScale = (widthDp / control.widthScale.coerceIn(0.45f, maxScale)).coerceAtLeast(32f)
+    val baseHNoScale = (heightDp / control.heightScale.coerceIn(0.45f, maxScale)).coerceAtLeast(32f)
     val wPx = with(density) { widthDp.dp.toPx() }
     val hPx = with(density) { heightDp.dp.toPx() }
     val baseWPx = with(density) { baseWNoScale.dp.toPx() }.coerceAtLeast(32f)
@@ -1525,7 +1971,8 @@ fun PositionedVirtualControl(
     val latestOnResize by rememberUpdatedState(onResizeScales)
     val latestControl by rememberUpdatedState(control)
 
-    val showResizeHandles = isEditMode && isSelected && onResizeScales != null
+    val canEditControl = isEditMode && !isLocked
+    val showResizeHandles = canEditControl && isSelected && onResizeScales != null
     val handlePadDp = if (showResizeHandles) 16.dp else 0.dp
     val handlePadPx = with(density) { handlePadDp.toPx() }
 
@@ -1547,7 +1994,7 @@ fun PositionedVirtualControl(
             modifier = Modifier
                 .size(width = widthDp.dp, height = heightDp.dp)
                 .then(
-                    if (isEditMode) {
+                    if (canEditControl) {
                         Modifier.pointerInput(control.id, containerWidthPx, containerHeightPx, wPx, hPx) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -1607,12 +2054,13 @@ fun PositionedVirtualControl(
                 globalOpacity = globalOpacity,
                 vibrationMode = vibrationMode,
                 isEditMode = isEditMode,
-                isSelected = isSelected,
+                isSelected = isSelected && !isLocked,
                 isPressed = isPressed,
                 isToggled = isToggled,
                 onSelect = onSelect,
                 onDragDelta = onDragDelta,
-                modifier = if (isEditMode) {
+                activeProfile = activeProfile,
+                modifier = if (canEditControl) {
                     Modifier.graphicsLayer {
                         translationX = dragDeltaX
                         translationY = dragDeltaY
@@ -1632,7 +2080,7 @@ fun PositionedVirtualControl(
                 modifier = Modifier.align(Alignment.CenterEnd),
                 onDragDeltaPx = { dx, _ ->
                     val current = latestControl
-                    val nextW = (current.widthScale + (dx * 2f) / baseWPx).coerceIn(0.45f, 2.6f)
+                    val nextW = (current.widthScale + (dx * 2f) / baseWPx).coerceIn(0.45f, maxScale)
                     latestOnResize?.invoke(nextW, current.heightScale)
                 }
             )
@@ -1643,7 +2091,7 @@ fun PositionedVirtualControl(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 onDragDeltaPx = { _, dy ->
                     val current = latestControl
-                    val nextH = (current.heightScale + (dy * 2f) / baseHPx).coerceIn(0.45f, 2.6f)
+                    val nextH = (current.heightScale + (dy * 2f) / baseHPx).coerceIn(0.45f, maxScale)
                     latestOnResize?.invoke(current.widthScale, nextH)
                 }
             )
@@ -1654,8 +2102,8 @@ fun PositionedVirtualControl(
                 modifier = Modifier.align(Alignment.BottomEnd),
                 onDragDeltaPx = { dx, dy ->
                     val current = latestControl
-                    val nextW = (current.widthScale + (dx * 2f) / baseWPx).coerceIn(0.45f, 2.6f)
-                    val nextH = (current.heightScale + (dy * 2f) / baseHPx).coerceIn(0.45f, 2.6f)
+                    val nextW = (current.widthScale + (dx * 2f) / baseWPx).coerceIn(0.45f, maxScale)
+                    val nextH = (current.heightScale + (dy * 2f) / baseHPx).coerceIn(0.45f, maxScale)
                     latestOnResize?.invoke(nextW, nextH)
                 }
             )

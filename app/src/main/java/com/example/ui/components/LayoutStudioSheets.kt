@@ -64,7 +64,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.view.KeyEvent
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.TouchApp
 import com.example.input.InputBridge
 import com.example.model.AxisPair
 import com.example.model.BindingDomain
@@ -76,6 +79,9 @@ import com.example.model.ControlShape
 import com.example.model.ControlType
 import com.example.model.GameGenre
 import com.example.model.InputBinding
+import com.example.model.LAYER_ID_BG_TOUCHPAD
+import com.example.model.LAYER_ID_MAIN
+import com.example.model.LayoutLayer
 import com.example.model.TouchpadMode
 import com.example.model.TriggerBehavior
 import com.example.model.VirtualControl
@@ -94,81 +100,127 @@ import kotlin.math.roundToInt
 object LayoutStudioHelper {
 
     fun controlTypeForBinding(binding: InputBinding, fallbackType: ControlType? = null): ControlType =
-        when (binding.axisPair) {
-            AxisPair.LEFT_STICK, AxisPair.RIGHT_STICK -> ControlType.ANALOG_STICK
-            AxisPair.TOUCHPAD_ARROWS,
-            AxisPair.TOUCHPAD_QE,
-            AxisPair.TOUCHPAD_IJKL,
-            AxisPair.TOUCHPAD_DPAD,
-            AxisPair.TOUCHPAD_DIRECT_PASS -> ControlType.TOUCHPAD
-            AxisPair.DPAD_4WAY -> ControlType.DPAD_CLUSTER
-            AxisPair.WASD_KEYS, AxisPair.ARROW_KEYS -> ControlType.WASD_CLUSTER
-            AxisPair.NONE -> fallbackType ?: if (
-                binding.id == "btn_lt" || binding.id == "btn_rt" ||
-                binding.id == "mouse_left" || binding.id == "mouse_right"
-            ) {
-                ControlType.SHOULDER_PADDLE
-            } else {
-                ControlType.BUTTON
+        when {
+            binding.id == "extra_invisible_touchpad" || binding.axisPair == AxisPair.TOUCHPAD_INVISIBLE ->
+                ControlType.INVISIBLE_TOUCHPAD
+            binding.id == "extra_cancel_aim" -> ControlType.CANCEL_AIM
+            binding.id == "extra_layer_toggle" -> ControlType.LAYER_TOGGLE
+            else -> when (binding.axisPair) {
+                AxisPair.LEFT_STICK, AxisPair.RIGHT_STICK -> ControlType.ANALOG_STICK
+                AxisPair.TOUCHPAD_ARROWS,
+                AxisPair.TOUCHPAD_QE,
+                AxisPair.TOUCHPAD_IJKL,
+                AxisPair.TOUCHPAD_DPAD,
+                AxisPair.TOUCHPAD_DIRECT_PASS -> ControlType.TOUCHPAD
+                AxisPair.TOUCHPAD_INVISIBLE -> ControlType.INVISIBLE_TOUCHPAD
+                AxisPair.DPAD_4WAY -> ControlType.DPAD_CLUSTER
+                AxisPair.WASD_KEYS, AxisPair.ARROW_KEYS -> ControlType.WASD_CLUSTER
+                AxisPair.NONE -> fallbackType ?: if (
+                    binding.id == "btn_lt" || binding.id == "btn_rt" ||
+                    binding.id == "mouse_left" || binding.id == "mouse_right"
+                ) {
+                    ControlType.SHOULDER_PADDLE
+                } else {
+                    ControlType.BUTTON
+                }
             }
         }
 
     fun createControlFromBinding(
         binding: InputBinding,
-        activeTheme: ButtonThemePreset? = null
+        activeTheme: ButtonThemePreset? = null,
+        targetLayerId: String = LAYER_ID_MAIN,
+        defaultToggleTargetLayerId: String? = null
     ): VirtualControl {
         val controlType = controlTypeForBinding(binding)
         val defaultShape = when (controlType) {
             ControlType.ANALOG_STICK -> ControlShape.RING
-            ControlType.TOUCHPAD -> ControlShape.TOUCHPAD_RECT
+            ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD -> ControlShape.TOUCHPAD_RECT
             ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> ControlShape.CROSS
             ControlType.SHOULDER_PADDLE -> ControlShape.PADDLE
+            ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> ControlShape.CIRCLE
             ControlType.BUTTON -> when (binding.domain) {
                 BindingDomain.KEYBOARD, BindingDomain.MOUSE -> ControlShape.KEYCAP
                 else -> ControlShape.CIRCLE
             }
         }
         val defaultSize = when (controlType) {
+            ControlType.INVISIBLE_TOUCHPAD -> 220f
             ControlType.TOUCHPAD -> 148f
             ControlType.ANALOG_STICK, ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> 118f
             ControlType.SHOULDER_PADDLE -> 72f
+            ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> 58f
             ControlType.BUTTON -> 60f
         }
-        val defaultAccent = when (binding.domain) {
-            BindingDomain.CONTROLLER -> ControlAccent.LIME
-            BindingDomain.MOUSE -> ControlAccent.AMBER
-            BindingDomain.KEYBOARD -> ControlAccent.CYAN
-            BindingDomain.COMBO -> ControlAccent.VIOLET
-            BindingDomain.ANALOG_AXIS -> ControlAccent.CYAN
+        val defaultAccent = when (controlType) {
+            ControlType.CANCEL_AIM -> ControlAccent.CORAL
+            ControlType.LAYER_TOGGLE -> ControlAccent.VIOLET
+            ControlType.INVISIBLE_TOUCHPAD -> ControlAccent.CYAN
+            else -> when (binding.domain) {
+                BindingDomain.CONTROLLER -> ControlAccent.LIME
+                BindingDomain.MOUSE -> ControlAccent.AMBER
+                BindingDomain.KEYBOARD -> ControlAccent.CYAN
+                BindingDomain.COMBO -> ControlAccent.VIOLET
+                BindingDomain.ANALOG_AXIS -> ControlAccent.CYAN
+                BindingDomain.EXTRA -> ControlAccent.CORAL
+            }
+        }
+        val resolvedLabel = when (controlType) {
+            ControlType.INVISIBLE_TOUCHPAD, ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> ""
+            else -> binding.codeLabel
+        }
+        val resolvedLayerId = if (controlType == ControlType.INVISIBLE_TOUCHPAD) {
+            LAYER_ID_BG_TOUCHPAD
+        } else {
+            targetLayerId.ifBlank { LAYER_ID_MAIN }
         }
         val base = VirtualControl(
             id = UUID.randomUUID().toString(),
-            label = binding.codeLabel,
+            label = resolvedLabel,
             controlType = controlType,
             shape = defaultShape,
-            xPercent = 0.50f,
+            xPercent = if (controlType == ControlType.INVISIBLE_TOUCHPAD) 0.72f else 0.50f,
             yPercent = 0.50f,
             sizeDp = defaultSize,
+            widthScale = if (controlType == ControlType.INVISIBLE_TOUCHPAD) 1.75f else 1.0f,
+            heightScale = if (controlType == ControlType.INVISIBLE_TOUCHPAD) 1.65f else 1.0f,
             opacity = 0.85f,
             accent = defaultAccent,
             behavior = TriggerBehavior.HOLD,
+            touchpadMode = TouchpadMode.MOUSE,
+            touchpadTapToClickEnabled = controlType != ControlType.INVISIBLE_TOUCHPAD,
+            touchpadTwoFingerRightClickEnabled = controlType != ControlType.INVISIBLE_TOUCHPAD,
+            layerId = resolvedLayerId,
+            layerToggleTargetId = if (controlType == ControlType.LAYER_TOGGLE) defaultToggleTargetLayerId else null,
+            keepSwitchVisible = true,
             binding = binding
         )
-        return activeTheme?.applyToControl(base) ?: base
+        return if (controlType == ControlType.INVISIBLE_TOUCHPAD) {
+            base
+        } else {
+            activeTheme?.applyToControl(base) ?: base
+        }
     }
 
     fun rebindControl(control: VirtualControl, binding: InputBinding): VirtualControl {
         val newType = controlTypeForBinding(binding, fallbackType = control.controlType)
-        val newShape = if (newType == ControlType.TOUCHPAD) {
+        val newShape = if (newType == ControlType.TOUCHPAD || newType == ControlType.INVISIBLE_TOUCHPAD) {
             ControlShape.TOUCHPAD_RECT
         } else {
             control.shape
+        }
+        val newLayerId = if (newType == ControlType.INVISIBLE_TOUCHPAD) LAYER_ID_BG_TOUCHPAD else control.layerId
+        val newLabel = when {
+            newType == ControlType.CANCEL_AIM || newType == ControlType.INVISIBLE_TOUCHPAD || newType == ControlType.LAYER_TOGGLE -> ""
+            control.label == control.binding.codeLabel -> binding.codeLabel
+            else -> control.label
         }
         return control.copy(
             binding = binding,
             controlType = newType,
             shape = newShape,
-            label = if (control.label == control.binding.codeLabel) binding.codeLabel else control.label
+            layerId = newLayerId,
+            label = newLabel
         )
     }
 
@@ -307,9 +359,11 @@ fun CommandPickerSheetContent(
             }
             items(BindingDomain.entries) { domain ->
                 val showDomain = when {
-                    customComboMode -> domain != BindingDomain.ANALOG_AXIS && domain != BindingDomain.COMBO
+                    customComboMode -> domain != BindingDomain.ANALOG_AXIS &&
+                        domain != BindingDomain.COMBO &&
+                        domain != BindingDomain.EXTRA
                     includeClusters -> true
-                    else -> domain != BindingDomain.ANALOG_AXIS
+                    else -> domain != BindingDomain.ANALOG_AXIS && domain != BindingDomain.EXTRA
                 }
                 if (showDomain) {
                     FilterChip(
@@ -330,6 +384,7 @@ fun CommandPickerSheetContent(
                     BindingDomain.MOUSE -> TurboAmber
                     BindingDomain.KEYBOARD -> TacticalCyan
                     BindingDomain.COMBO -> Color(0xFFB388FF)
+                    BindingDomain.EXTRA -> Color(0xFFFF5277)
                 }
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -792,8 +847,19 @@ fun ControlInspectorSheetContent(
     onPickCustomStroke: ((Uri) -> Unit)? = null,
     onNudge: (dxPercent: Float, dyPercent: Float) -> Unit,
     onMirror: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    availableLayers: List<LayoutLayer> = emptyList()
 ) {
+    val isTouchpadLike = control.controlType == ControlType.TOUCHPAD ||
+        control.controlType == ControlType.INVISIBLE_TOUCHPAD
+    val isStyledButtonLike = control.controlType == ControlType.BUTTON ||
+        control.controlType == ControlType.SHOULDER_PADDLE ||
+        control.controlType == ControlType.CANCEL_AIM ||
+        control.controlType == ControlType.LAYER_TOGGLE
+    val nonBgLayers = remember(availableLayers) {
+        availableLayers.filter { !it.isBackgroundTouchpadLayer }.sortedByDescending { it.zOrder }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
@@ -812,32 +878,230 @@ fun ControlInspectorSheetContent(
             }
         }
 
-        item {
-            OutlinedTextField(
-                value = control.label,
-                onValueChange = { onChange(control.copy(label = it.take(12))) },
-                label = { Text("Button Label (leave blank for no text)") },
-                placeholder = { Text("Blank = clean icon/button only") },
-                trailingIcon = {
-                    if (control.label.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onChange(control.copy(label = "")) },
-                            modifier = Modifier.testTag("inspector_clear_label_button")
-                        ) {
-                            Icon(Icons.Default.Clear, contentDescription = "Clear Label")
+        if (control.controlType == ControlType.INVISIBLE_TOUCHPAD) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, TacticalCyan.copy(alpha = 0.55f), MaterialTheme.shapes.medium)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TouchApp,
+                            contentDescription = null,
+                            tint = TacticalCyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Invisible Background Touchpad", style = MaterialTheme.typography.titleSmall, color = TacticalCyan)
+                            Text(
+                                text = "Always placed on the bottom-most layer behind all buttons. Completely invisible during live gameplay — drag its resize handles to cover the camera area.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("inspector_label_input")
-            )
+                }
+            }
         }
 
-        if (onPickCustomImage != null &&
-            (control.controlType == ControlType.BUTTON || control.controlType == ControlType.SHOULDER_PADDLE)
-        ) {
+        if (control.controlType == ControlType.CANCEL_AIM) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color(0xFFFF5277).copy(alpha = 0.6f), MaterialTheme.shapes.medium)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = null,
+                            tint = Color(0xFFFF5277),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Cancel Aim Button", style = MaterialTheme.typography.titleSmall, color = Color(0xFFFF5277))
+                            Text(
+                                text = "Automatically stays hidden until you hold a Drag-to-Aim or Hold-to-Aim / Release-to-Fire button. Tap it or drag your aim finger onto it to cancel and release aim without firing.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (control.controlType == ControlType.LAYER_TOGGLE) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.2.dp, Color(0xFFB388FF).copy(alpha = 0.65f), MaterialTheme.shapes.medium)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Layers,
+                                contentDescription = null,
+                                tint = Color(0xFFB388FF),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text("Layer Switch Action", style = MaterialTheme.typography.titleSmall, color = Color(0xFFB388FF))
+                        }
+                        Text(
+                            text = "Tap this button in live gameplay to show or hide the target layer. Disabled layers cannot be touched or seen.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Text("Target Layer to Toggle", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        if (nonBgLayers.isEmpty()) {
+                            Text(
+                                text = "Create layers from the Layers menu in Layout Studio first.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(nonBgLayers, key = { it.id }) { layer ->
+                                    FilterChip(
+                                        selected = control.layerToggleTargetId == layer.id,
+                                        onClick = {
+                                            val clearedFallback = if (control.layerToggleFallbackId == layer.id) null else control.layerToggleFallbackId
+                                            onChange(
+                                                control.copy(
+                                                    layerToggleTargetId = layer.id,
+                                                    layerToggleFallbackId = clearedFallback
+                                                )
+                                            )
+                                        },
+                                        label = { Text(layer.name) },
+                                        modifier = Modifier.testTag("layer_toggle_target_${layer.id}")
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "When Target Layer is Disabled, Enable Instead (Optional)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Automatically swaps between two layers whenever you press this switch.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = control.layerToggleFallbackId.isNullOrBlank(),
+                                        onClick = { onChange(control.copy(layerToggleFallbackId = null)) },
+                                        label = { Text("None") },
+                                        modifier = Modifier.testTag("layer_toggle_fallback_none")
+                                    )
+                                }
+                                items(nonBgLayers.filter { it.id != control.layerToggleTargetId }, key = { "fb_${it.id}" }) { layer ->
+                                    FilterChip(
+                                        selected = control.layerToggleFallbackId == layer.id,
+                                        onClick = { onChange(control.copy(layerToggleFallbackId = layer.id)) },
+                                        label = { Text(layer.name) },
+                                        modifier = Modifier.testTag("layer_toggle_fallback_${layer.id}")
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Keep Switch Always Visible", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "Stay visible even if its own layer is turned off",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = control.keepSwitchVisible,
+                                onCheckedChange = { onChange(control.copy(keepSwitchVisible = it)) },
+                                modifier = Modifier.testTag("layer_toggle_keep_visible_switch")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (nonBgLayers.size > 1 && control.controlType != ControlType.INVISIBLE_TOUCHPAD) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Control Layer", style = MaterialTheme.typography.titleSmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(nonBgLayers, key = { "assign_${it.id}" }) { layer ->
+                            val isAssigned = (control.layerId.ifBlank { LAYER_ID_MAIN }) == layer.id
+                            FilterChip(
+                                selected = isAssigned,
+                                onClick = { onChange(control.copy(layerId = layer.id)) },
+                                label = { Text(layer.name) },
+                                modifier = Modifier.testTag("inspector_assign_layer_${layer.id}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (control.controlType != ControlType.INVISIBLE_TOUCHPAD) {
+            item {
+                OutlinedTextField(
+                    value = control.label,
+                    onValueChange = { onChange(control.copy(label = it.take(12))) },
+                    label = { Text("Button Label (leave blank for no text)") },
+                    placeholder = { Text("Blank = clean icon/button only") },
+                    trailingIcon = {
+                        if (control.label.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onChange(control.copy(label = "")) },
+                                modifier = Modifier.testTag("inspector_clear_label_button")
+                            ) {
+                                Icon(Icons.Default.Clear, contentDescription = "Clear Label")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("inspector_label_input")
+                )
+            }
+        }
+
+        if (onPickCustomImage != null && isStyledButtonLike) {
             item {
                 CustomButtonImagePickerCard(
                     control = control,
@@ -847,7 +1111,7 @@ fun ControlInspectorSheetContent(
             }
         }
 
-        if (control.controlType == ControlType.BUTTON || control.controlType == ControlType.SHOULDER_PADDLE) {
+        if (isStyledButtonLike) {
             item {
                 ButtonBackgroundAndStrokeCard(
                     control = control,
@@ -920,7 +1184,11 @@ fun ControlInspectorSheetContent(
         }
 
         item {
-            val maxSize = if (control.controlType == ControlType.TOUCHPAD) 240f else 160f
+            val maxSize = when (control.controlType) {
+                ControlType.INVISIBLE_TOUCHPAD -> 320f
+                ControlType.TOUCHPAD -> 240f
+                else -> 160f
+            }
             var sizeDraft by remember(control.id) { mutableFloatStateOf(control.sizeDp.coerceIn(48f, maxSize)) }
             var sizeDragging by remember(control.id) { mutableStateOf(false) }
             LaunchedEffect(control.sizeDp, sizeDragging) {
@@ -953,6 +1221,7 @@ fun ControlInspectorSheetContent(
         }
 
         item {
+            val maxStretch = if (control.controlType == ControlType.INVISIBLE_TOUCHPAD) 4.5f else 2.6f
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = MaterialTheme.shapes.medium,
@@ -995,10 +1264,10 @@ fun ControlInspectorSheetContent(
                         Text("%.2fx".format(control.widthScale), style = MaterialTheme.typography.labelMedium, color = TacticalCyan)
                     }
                     SmoothSlider(
-                        value = control.widthScale.coerceIn(0.45f, 2.6f),
+                        value = control.widthScale.coerceIn(0.45f, maxStretch),
                         onValueChange = { onChange(control.copy(widthScale = it)) },
                         onValueChangeFinished = { onChange(control.copy(widthScale = it)) },
-                        valueRange = 0.45f..2.6f,
+                        valueRange = 0.45f..maxStretch,
                         accentColor = TacticalCyan,
                         modifier = Modifier.testTag("inspector_width_scale_slider")
                     )
@@ -1011,10 +1280,10 @@ fun ControlInspectorSheetContent(
                         Text("%.2fx".format(control.heightScale), style = MaterialTheme.typography.labelMedium, color = TurboAmber)
                     }
                     SmoothSlider(
-                        value = control.heightScale.coerceIn(0.45f, 2.6f),
+                        value = control.heightScale.coerceIn(0.45f, maxStretch),
                         onValueChange = { onChange(control.copy(heightScale = it)) },
                         onValueChangeFinished = { onChange(control.copy(heightScale = it)) },
-                        valueRange = 0.45f..2.6f,
+                        valueRange = 0.45f..maxStretch,
                         accentColor = TurboAmber,
                         modifier = Modifier.testTag("inspector_height_scale_slider")
                     )
@@ -1381,8 +1650,8 @@ fun ControlInspectorSheetContent(
             }
         }
 
-        if (control.controlType == ControlType.ANALOG_STICK || control.controlType == ControlType.TOUCHPAD) {
-            if (control.controlType == ControlType.TOUCHPAD) {
+        if (control.controlType == ControlType.ANALOG_STICK || isTouchpadLike) {
+            if (isTouchpadLike) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Trackpad Behavior", style = MaterialTheme.typography.titleSmall)
@@ -1479,7 +1748,7 @@ fun ControlInspectorSheetContent(
             }
 
             item {
-                val maxSens = if (control.controlType == ControlType.TOUCHPAD) 6.0f else 2.5f
+                val maxSens = if (isTouchpadLike) 6.0f else 2.5f
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     var deadzoneDraft by remember(control.id) { mutableFloatStateOf(control.deadzone.coerceIn(0.02f, 0.40f)) }
                     var deadzoneDragging by remember(control.id) { mutableStateOf(false) }
@@ -1498,7 +1767,7 @@ fun ControlInspectorSheetContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            if (control.controlType == ControlType.TOUCHPAD) "Swipe Deadzone" else "Analog Deadzone",
+                            if (isTouchpadLike) "Swipe Deadzone" else "Analog Deadzone",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text("${(deadzoneDraft * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
@@ -1522,7 +1791,7 @@ fun ControlInspectorSheetContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            if (control.controlType == ControlType.TOUCHPAD) "Touchpad Turn Sensitivity" else "Sensitivity Curve",
+                            if (isTouchpadLike) "Touchpad Turn Sensitivity" else "Sensitivity Curve",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text("%.2fx".format(sensDraft), style = MaterialTheme.typography.labelMedium)
@@ -1541,7 +1810,7 @@ fun ControlInspectorSheetContent(
                         valueRange = 0.5f..maxSens,
                         accentColor = GeForceLime
                     )
-                    if (control.controlType == ControlType.TOUCHPAD) {
+                    if (isTouchpadLike) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

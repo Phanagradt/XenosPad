@@ -46,6 +46,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.OverlaySettings
+import com.example.input.InputBridge
 import com.example.model.BindingDomain
 import com.example.model.ColorMatrixBuilder
 import com.example.model.ControllerProfile
@@ -129,6 +132,11 @@ fun TestArenaScreen(
     }
 
     val palette = rememberPlatformFeaturePalette()
+    val visibleLayerIds by InputBridge.visibleLayerIds.collectAsState()
+
+    LaunchedEffect(activeProfile?.id, activeProfile?.layers) {
+        activeProfile?.let { InputBridge.initProfileLayers(it) }
+    }
 
     Column(
         modifier = modifier
@@ -339,8 +347,8 @@ fun TestArenaScreen(
                 }
             }
 
-            // Render active virtual controls live
-            activeProfile?.controls?.forEach { control ->
+            // Render active virtual controls live in layer Z-order
+            activeProfile?.sortedControlsForRendering(visibleLayerIds = visibleLayerIds)?.forEach { control ->
                 PositionedVirtualControl(
                     control = control,
                     containerWidthPx = widthPx,
@@ -352,6 +360,7 @@ fun TestArenaScreen(
                     isSelected = false,
                     isPressed = control.id in pressedIds,
                     isToggled = control.id in toggledIds,
+                    activeProfile = activeProfile,
                     onSelect = {},
                     onDragDelta = { _, _ -> }
                 )
@@ -431,6 +440,7 @@ fun TestArenaScreen(
                                     BindingDomain.MOUSE -> TurboAmber
                                     BindingDomain.KEYBOARD -> TacticalCyan
                                     BindingDomain.COMBO -> MacroViolet
+                                    BindingDomain.EXTRA -> MacroCoral
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),

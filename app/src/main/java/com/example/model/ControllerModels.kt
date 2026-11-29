@@ -3,21 +3,28 @@ package com.example.model
 import android.view.KeyEvent
 import com.squareup.moshi.JsonClass
 
+const val LAYER_ID_BG_TOUCHPAD = "layer_bg_touchpad"
+const val LAYER_ID_MAIN = "layer_main"
+
 enum class BindingDomain(val displayName: String) {
     CONTROLLER("Controller"),
     MOUSE("Mouse"),
     KEYBOARD("Keyboard"),
     COMBO("Combo Macro"),
-    ANALOG_AXIS("Analog Axis")
+    ANALOG_AXIS("Analog Axis"),
+    EXTRA("Extra")
 }
 
 enum class ControlType(val displayName: String) {
     BUTTON("Action Button"),
     ANALOG_STICK("Analog Stick"),
     TOUCHPAD("Camera Touchpad"),
+    INVISIBLE_TOUCHPAD("Invisible Touchpad"),
     DPAD_CLUSTER("D-Pad"),
     WASD_CLUSTER("WASD Pad"),
-    SHOULDER_PADDLE("Shoulder Paddle")
+    SHOULDER_PADDLE("Shoulder Paddle"),
+    CANCEL_AIM("Cancel"),
+    LAYER_TOGGLE("Layer Switch")
 }
 
 enum class ControlShape(val displayName: String) {
@@ -58,7 +65,8 @@ enum class AxisPair(val displayName: String) {
     TOUCHPAD_QE("Camera Pad • Q / E + Up/Down"),
     TOUCHPAD_IJKL("Camera Pad • I / J / K / L"),
     TOUCHPAD_DPAD("Camera Pad • Gamepad D-Pad"),
-    TOUCHPAD_DIRECT_PASS("Look Zone • Direct Screen Pass-Through")
+    TOUCHPAD_DIRECT_PASS("Look Zone • Direct Screen Pass-Through"),
+    TOUCHPAD_INVISIBLE("Invisible Background Camera Area")
 }
 
 enum class TouchpadMode(val displayName: String, val subtitle: String) {
@@ -92,6 +100,25 @@ enum class ControllerNotation(val displayName: String) {
     PLAYSTATION("PlayStation (✕ / ○ / □ / △)"),
     PC_HYBRID("PC Hybrid (Keycodes)")
 }
+
+@JsonClass(generateAdapter = true)
+data class LayoutLayer(
+    val id: String,
+    val name: String,
+    val zOrder: Int = 0,
+    val defaultVisible: Boolean = true,
+    val isLocked: Boolean = false,
+    val isBackgroundTouchpadLayer: Boolean = false
+)
+
+fun defaultLayoutLayers(): List<LayoutLayer> = listOf(
+    LayoutLayer(
+        id = LAYER_ID_MAIN,
+        name = "Layer 1",
+        zOrder = 0,
+        defaultVisible = true
+    )
+)
 
 @JsonClass(generateAdapter = true)
 data class InputBinding(
@@ -145,6 +172,10 @@ data class VirtualControl(
     val customStrokeOpacity: Float = 1.0f,
     val releaseBinding: InputBinding? = null,
     val releasePulseMs: Int = 90,
+    val layerId: String = LAYER_ID_MAIN,
+    val layerToggleTargetId: String? = null,
+    val layerToggleFallbackId: String? = null,
+    val keepSwitchVisible: Boolean = true,
     val binding: InputBinding
 )
 
@@ -155,11 +186,105 @@ data class ControllerProfile(
     val gameTitle: String,
     val genre: GameGenre,
     val controls: List<VirtualControl>,
+    val layers: List<LayoutLayer> = defaultLayoutLayers(),
     val globalOpacity: Float = 0.85f,
     val gridSnap: Boolean = true,
     val isActive: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
-)
+) {
+    fun effectiveLayerIdFor(control: VirtualControl): String =
+        if (control.controlType == ControlType.INVISIBLE_TOUCHPAD) {
+            LAYER_ID_BG_TOUCHPAD
+        } else {
+            control.layerId.ifBlank { LAYER_ID_MAIN }
+        }
+
+    fun resolvedLayers(): List<LayoutLayer> {
+        val byId = LinkedHashMap<String, LayoutLayer>()
+        layers.forEach { layer ->
+            val normalized = if (layer.id == LAYER_ID_BG_TOUCHPAD || layer.isBackgroundTouchpadLayer) {
+                layer.copy(
+                    id = LAYER_ID_BG_TOUCHPAD,
+                    zOrder = -1000,
+                    isBackgroundTouchpadLayer = true
+                )
+            } else {
+                layer
+            }
+            byId[normalized.id] = normalized
+        }
+        if (LAYER_ID_MAIN !in byId) {
+            byId[LAYER_ID_MAIN] = LayoutLayer(
+                id = LAYER_ID_MAIN,
+                name = "Layer 1",
+                zOrder = 0,
+                defaultVisible = true
+            )
+        }
+        val hasInvisiblePad = controls.any { it.controlType == ControlType.INVISIBLE_TOUCHPAD }
+        if (hasInvisiblePad && LAYER_ID_BG_TOUCHPAD !in byId) {
+            byId[LAYER_ID_BG_TOUCHPAD] = LayoutLayer(
+                id = LAYER_ID_BG_TOUCHPAD,
+                name = "Invisible Touchpad",
+                zOrder = -1000,
+                defaultVisible = true,
+                isBackgroundTouchpadLayer = true
+            )
+        }
+        controls.forEach { ctrl ->
+            val lid = effectiveLayerIdFor(ctrl)
+            if (lid !in byId) {
+                val maxZ = byId.values.filterNot { it.isBackgroundTouchpadLayer }.maxOfOrNull { it.zOrder } ?: 0
+                byId[lid] = LayoutLayer(
+                    id = lid,
+                    name = "Layer ${byId.values.count { !it.isBackgroundTouchpadLayer } + 1}",
+                    zOrder = maxZ + 1,
+                    defaultVisible = true
+                )
+            }
+        }
+        return byId.values.sortedWith(
+            compareBy<LayoutLayer> { if (it.isBackgroundTouchpadLayer) Int.MIN_VALUE else it.zOrder }
+                .thenBy { it.name }
+        )
+    }
+
+    fun defaultVisibleLayerIds(): Set<String> =
+        resolvedLayers()
+            .filter { it.defaultVisible }
+            .map { it.id }
+            .toSet()
+
+    fun sortedControlsForRendering(
+        visibleLayerIds: Set<String>? = null,
+        editorHiddenLayerIds: Set<String> = emptySet(),
+        isEditMode: Boolean = false
+    ): List<VirtualControl> {
+        val layerOrderMap = resolvedLayers().associate { layer ->
+            layer.id to if (layer.isBackgroundTouchpadLayer) Int.MIN_VALUE else layer.zOrder
+        }
+        return controls
+            .filter { ctrl ->
+                val lid = effectiveLayerIdFor(ctrl)
+                if (isEditMode) {
+                    lid !in editorHiddenLayerIds
+                } else if (visibleLayerIds == null) {
+                    true
+                } else if (ctrl.controlType == ControlType.LAYER_TOGGLE && ctrl.keepSwitchVisible) {
+                    true
+                } else {
+                    lid in visibleLayerIds
+                }
+            }
+            .sortedBy { ctrl ->
+                if (ctrl.controlType == ControlType.INVISIBLE_TOUCHPAD) {
+                    Int.MIN_VALUE
+                } else {
+                    layerOrderMap[effectiveLayerIdFor(ctrl)] ?: 0
+                }
+            }
+    }
+}
 
 data class TelemetryEvent(
     val id: Long,

@@ -1118,6 +1118,14 @@ private fun NexusPadAppShell(
                                 onOpenThemeWorkshop = {
                                     navController.navigate(NexusRoutes.workshop(0))
                                 },
+                                onSelectEditorLayer = viewModel::selectEditorLayer,
+                                onToggleEditorLayerVisibility = viewModel::toggleEditorLayerVisibility,
+                                onAddEditorLayer = viewModel::addEditorLayer,
+                                onRenameEditorLayer = viewModel::renameEditorLayer,
+                                onDeleteEditorLayer = viewModel::deleteEditorLayer,
+                                onToggleLayerDefaultVisible = viewModel::toggleLayerDefaultVisible,
+                                onToggleLayerLocked = viewModel::toggleLayerLocked,
+                                onMoveEditorLayer = viewModel::moveEditorLayer,
                                 onBack = { navController.popBackStack() }
                             )
                         }

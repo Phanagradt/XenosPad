@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -84,6 +85,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -126,11 +128,15 @@ import com.example.input.InputBridge
 import com.example.input.PhysicalControllerInfo
 import com.example.input.PhysicalControllerMonitor
 import com.example.model.AppLocalization
+import com.example.model.AxisPair
 import com.example.model.ControlType
 import com.example.model.ControllerProfile
 import com.example.model.GameFilterState
 import com.example.model.GameFilterStyle
 import com.example.model.GfnRegionPreset
+import com.example.model.LAYER_ID_BG_TOUCHPAD
+import com.example.model.LAYER_ID_MAIN
+import com.example.model.LayoutLayer
 import com.example.model.LocalNexusStrings
 import com.example.model.PhysicalControllerConfig
 import com.example.model.StickerPreset
@@ -145,6 +151,7 @@ import com.example.ui.components.CrosshairOverlayCanvas
 import com.example.ui.components.EditProfileMetaDialog
 import com.example.ui.components.GeForceFilterPanelContent
 import com.example.ui.components.GridSettingsContent
+import com.example.ui.components.LayoutLayersSheetContent
 import com.example.ui.components.LayoutStudioHelper
 import com.example.ui.components.PositionedVirtualControl
 import com.example.ui.components.StickerOverlayCanvas
@@ -1595,10 +1602,20 @@ private fun WebPlayerScreenContent(
     var showLiveAddSheet by remember { mutableStateOf(false) }
     var showLiveRebindSheet by remember { mutableStateOf(false) }
     var showLiveInspectorSheet by remember { mutableStateOf(false) }
+    var showLiveLayersSheet by remember { mutableStateOf(false) }
     var showLiveGridDialog by remember { mutableStateOf(false) }
     var showLiveMetaDialog by remember { mutableStateOf(false) }
+    var liveEditActiveLayerId by remember { mutableStateOf(LAYER_ID_MAIN) }
+    var liveEditHiddenLayerIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var bubbleOffsetX by remember { mutableFloatStateOf(24f) }
     var bubbleOffsetY by remember { mutableFloatStateOf(16f) }
+    val visibleLayerIds by InputBridge.visibleLayerIds.collectAsState()
+
+    LaunchedEffect(activeProfile?.id, activeProfile?.layers, isLiveEditMode) {
+        if (!isLiveEditMode) {
+            activeProfile?.let { InputBridge.initProfileLayers(it) }
+        }
+    }
 
     val stickerPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1644,8 +1661,11 @@ private fun WebPlayerScreenContent(
         showLiveAddSheet = false
         showLiveRebindSheet = false
         showLiveInspectorSheet = false
+        showLiveLayersSheet = false
         showLiveGridDialog = false
         showLiveMetaDialog = false
+        liveEditActiveLayerId = LAYER_ID_MAIN
+        liveEditHiddenLayerIds = emptySet()
     }
 
     BackHandler(enabled = isLiveEditMode) {
@@ -1653,6 +1673,7 @@ private fun WebPlayerScreenContent(
             showLiveAddSheet -> showLiveAddSheet = false
             showLiveRebindSheet -> showLiveRebindSheet = false
             showLiveInspectorSheet -> showLiveInspectorSheet = false
+            showLiveLayersSheet -> showLiveLayersSheet = false
             showLiveGridDialog -> showLiveGridDialog = false
             showLiveMetaDialog -> showLiveMetaDialog = false
             else -> exitLiveEdit()
@@ -1791,8 +1812,24 @@ private fun WebPlayerScreenContent(
         // 3. XenosPad Virtual Controls layer (direct WebInputSink routing in play mode,
         //    auto-hides when a physical controller is connected unless manually overridden)
         if ((effectiveControlsVisible || isLiveEditMode) && displayedProfile != null) {
+            val lockedLayerIds = remember(displayedProfile) {
+                displayedProfile.resolvedLayers().filter { it.isLocked }.map { it.id }.toSet()
+            }
+            val orderedControls = if (isLiveEditMode) {
+                displayedProfile.sortedControlsForRendering(
+                    editorHiddenLayerIds = liveEditHiddenLayerIds,
+                    isEditMode = true
+                )
+            } else {
+                displayedProfile.sortedControlsForRendering(
+                    visibleLayerIds = visibleLayerIds,
+                    isEditMode = false
+                )
+            }
             Box(modifier = Modifier.fillMaxSize()) {
-                displayedProfile.controls.forEach { control ->
+                orderedControls.forEach { control ->
+                    val isControlLocked = isLiveEditMode &&
+                        displayedProfile.effectiveLayerIdFor(control) in lockedLayerIds
                     PositionedVirtualControl(
                         control = control,
                         containerWidthPx = canvasWidthPx,
@@ -1804,13 +1841,15 @@ private fun WebPlayerScreenContent(
                         isSelected = isLiveEditMode && control.id == selectedEditControlId,
                         isPressed = !isLiveEditMode && control.id in pressedIds,
                         isToggled = !isLiveEditMode && control.id in toggledIds,
+                        isLocked = isControlLocked,
+                        activeProfile = displayedProfile,
                         onSelect = {
                             if (isLiveEditMode) {
                                 selectedEditControlId = control.id
                             }
                         },
                         onCommitPercent = { rawX, rawY ->
-                            if (isLiveEditMode) {
+                            if (isLiveEditMode && !isControlLocked) {
                                 val divs = gridDivisions.coerceIn(4, 32).toFloat()
                                 val aspectY = (divs * 0.66f).roundToInt().coerceIn(4, 24).toFloat()
                                 val clampedX = rawX.coerceIn(0.02f, 0.98f)
@@ -1835,14 +1874,15 @@ private fun WebPlayerScreenContent(
                             }
                         },
                         onResizeScales = { wScale, hScale ->
-                            if (isLiveEditMode) {
+                            if (isLiveEditMode && !isControlLocked) {
                                 mutateLiveDraft(nextSelectedId = control.id) { current ->
                                     current.copy(
                                         controls = current.controls.map { c ->
                                             if (c.id == control.id) {
+                                                val maxScale = if (c.controlType == ControlType.INVISIBLE_TOUCHPAD) 4.5f else 2.6f
                                                 c.copy(
-                                                    widthScale = wScale.coerceIn(0.45f, 2.6f),
-                                                    heightScale = hScale.coerceIn(0.45f, 2.6f)
+                                                    widthScale = wScale.coerceIn(0.45f, maxScale),
+                                                    heightScale = hScale.coerceIn(0.45f, maxScale)
                                                 )
                                             } else {
                                                 c
@@ -1962,6 +2002,18 @@ private fun WebPlayerScreenContent(
                             Icon(Icons.Default.Add, contentDescription = "Add Control", tint = accent)
                         }
                         IconButton(
+                            onClick = { showLiveLayersSheet = true },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("live_edit_layers_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Layers,
+                                contentDescription = "Layers",
+                                tint = if (draft.resolvedLayers().size > 1) Color(0xFFFF5277) else Color(0xFF9FB0C7)
+                            )
+                        }
+                        IconButton(
                             onClick = { showLiveGridDialog = true },
                             modifier = Modifier
                                 .size(42.dp)
@@ -2036,9 +2088,20 @@ private fun WebPlayerScreenContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val isSpecialExtra = selectedCtrl.controlType == ControlType.CANCEL_AIM ||
+                            selectedCtrl.controlType == ControlType.LAYER_TOGGLE ||
+                            selectedCtrl.controlType == ControlType.INVISIBLE_TOUCHPAD
+                        val capsuleTitle = selectedCtrl.label.ifBlank {
+                            when (selectedCtrl.controlType) {
+                                ControlType.CANCEL_AIM -> "Cancel Aim"
+                                ControlType.LAYER_TOGGLE -> "Layer Switch"
+                                ControlType.INVISIBLE_TOUCHPAD -> "Invisible Touchpad"
+                                else -> selectedCtrl.binding.codeLabel
+                            }
+                        }
                         Column(modifier = Modifier.padding(start = 4.dp, end = 4.dp)) {
                             Text(
-                                text = selectedCtrl.label,
+                                text = capsuleTitle,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = Color(selectedCtrl.accent.hex),
                                 fontWeight = FontWeight.Bold,
@@ -2052,14 +2115,16 @@ private fun WebPlayerScreenContent(
                             )
                         }
 
-                        OutlinedButton(
-                            onClick = { showLiveRebindSheet = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .testTag("live_edit_rebind_button")
-                        ) {
-                            Text("Bind", fontSize = 12.sp)
+                        if (!isSpecialExtra) {
+                            OutlinedButton(
+                                onClick = { showLiveRebindSheet = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .testTag("live_edit_rebind_button")
+                            ) {
+                                Text("Bind", fontSize = 12.sp)
+                            }
                         }
 
                         OutlinedButton(
@@ -2071,7 +2136,7 @@ private fun WebPlayerScreenContent(
                         ) {
                             Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Style", fontSize = 12.sp)
+                            Text(if (isSpecialExtra) "Setup" else "Style", fontSize = 12.sp)
                         }
 
                         IconButton(
@@ -2394,12 +2459,149 @@ private fun WebPlayerScreenContent(
                     includeClusters = true,
                     onPick = { binding ->
                         val activeTheme = ButtonThemeLocalStore(context).getActiveTheme()
-                        val newCtrl = LayoutStudioHelper.createControlFromBinding(binding, activeTheme)
+                        val resolved = activeLiveDraft.resolvedLayers()
+                        val defaultTargetLayer = resolved.firstOrNull {
+                            it.id != LAYER_ID_BG_TOUCHPAD && it.id != liveEditActiveLayerId
+                        }?.id ?: resolved.firstOrNull { it.id != LAYER_ID_BG_TOUCHPAD }?.id
+                        val newCtrl = LayoutStudioHelper.createControlFromBinding(
+                            binding = binding,
+                            activeTheme = activeTheme,
+                            targetLayerId = liveEditActiveLayerId,
+                            defaultToggleTargetLayerId = defaultTargetLayer
+                        )
                         mutateLiveDraft(nextSelectedId = newCtrl.id) { current ->
-                            current.copy(controls = current.controls + newCtrl)
+                            var updatedLayers = current.resolvedLayers()
+                            if (newCtrl.controlType == ControlType.INVISIBLE_TOUCHPAD &&
+                                updatedLayers.none { it.id == LAYER_ID_BG_TOUCHPAD }
+                            ) {
+                                updatedLayers = (listOf(
+                                    LayoutLayer(
+                                        id = LAYER_ID_BG_TOUCHPAD,
+                                        name = "Touchpad Background",
+                                        zOrder = -1000,
+                                        defaultVisible = true,
+                                        isLocked = false,
+                                        isBackgroundTouchpadLayer = true
+                                    )
+                                ) + updatedLayers).sortedBy { it.zOrder }
+                            }
+                            current.copy(
+                                controls = current.controls + newCtrl,
+                                layers = updatedLayers
+                            )
                         }
                         showLiveAddSheet = false
                     }
+                )
+            }
+        }
+
+        if (showLiveLayersSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showLiveLayersSheet = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ) {
+                LayoutLayersSheetContent(
+                    profile = activeLiveDraft,
+                    activeLayerId = liveEditActiveLayerId,
+                    editorHiddenLayerIds = liveEditHiddenLayerIds,
+                    onSelectActiveLayer = { liveEditActiveLayerId = it },
+                    onToggleEditorVisibility = { layerId ->
+                        liveEditHiddenLayerIds = if (layerId in liveEditHiddenLayerIds) {
+                            liveEditHiddenLayerIds - layerId
+                        } else {
+                            liveEditHiddenLayerIds + layerId
+                        }
+                    },
+                    onToggleDefaultVisible = { layerId ->
+                        mutateLiveDraft { current ->
+                            current.copy(
+                                layers = current.resolvedLayers().map { l ->
+                                    if (l.id == layerId) l.copy(defaultVisible = !l.defaultVisible) else l
+                                }
+                            )
+                        }
+                    },
+                    onToggleLocked = { layerId ->
+                        mutateLiveDraft { current ->
+                            current.copy(
+                                layers = current.resolvedLayers().map { l ->
+                                    if (l.id == layerId) l.copy(isLocked = !l.isLocked) else l
+                                }
+                            )
+                        }
+                    },
+                    onAddLayer = { name ->
+                        val resolved = activeLiveDraft.resolvedLayers()
+                        val nextZ = (resolved.maxOfOrNull { it.zOrder } ?: 0) + 1
+                        val newLayer = LayoutLayer(
+                            id = "layer_${java.util.UUID.randomUUID().toString().take(8)}",
+                            name = name.trim().ifBlank { "Layer ${resolved.size + 1}" },
+                            zOrder = nextZ,
+                            defaultVisible = true,
+                            isLocked = false
+                        )
+                        mutateLiveDraft { current ->
+                            current.copy(layers = (current.resolvedLayers() + newLayer).sortedBy { it.zOrder })
+                        }
+                        liveEditActiveLayerId = newLayer.id
+                    },
+                    onRenameLayer = { layerId, newName ->
+                        val clean = newName.trim()
+                        if (clean.isNotEmpty()) {
+                            mutateLiveDraft { current ->
+                                current.copy(
+                                    layers = current.resolvedLayers().map { l ->
+                                        if (l.id == layerId) l.copy(name = clean) else l
+                                    }
+                                )
+                            }
+                        }
+                    },
+                    onMoveLayer = { layerId, moveUp ->
+                        mutateLiveDraft { current ->
+                            val resolved = current.resolvedLayers().sortedBy { it.zOrder }
+                            val bgLayers = resolved.filter { it.isBackgroundTouchpadLayer || it.id == LAYER_ID_BG_TOUCHPAD }
+                            val movable = resolved.filterNot { it.isBackgroundTouchpadLayer || it.id == LAYER_ID_BG_TOUCHPAD }.toMutableList()
+                            val idx = movable.indexOfFirst { it.id == layerId }
+                            if (idx >= 0) {
+                                val delta = if (moveUp) 1 else -1
+                                val targetIdx = (idx + delta).coerceIn(0, movable.lastIndex)
+                                if (targetIdx != idx) {
+                                    val moved = movable.removeAt(idx)
+                                    movable.add(targetIdx, moved)
+                                }
+                            }
+                            val normalized = bgLayers.map { it.copy(zOrder = -1000, isBackgroundTouchpadLayer = true) } +
+                                movable.mapIndexed { i, l -> l.copy(zOrder = i) }
+                            current.copy(layers = normalized)
+                        }
+                    },
+                    onDeleteLayer = { layerId ->
+                        if (layerId != LAYER_ID_MAIN) {
+                            mutateLiveDraft { current ->
+                                val remaining = current.resolvedLayers().filterNot { it.id == layerId }
+                                val fallback = remaining.firstOrNull { it.id == LAYER_ID_MAIN }?.id
+                                    ?: remaining.firstOrNull()?.id
+                                    ?: LAYER_ID_MAIN
+                                current.copy(
+                                    layers = remaining,
+                                    controls = current.controls.map { c ->
+                                        c.copy(
+                                            layerId = if (c.layerId == layerId) fallback else c.layerId,
+                                            layerToggleTargetId = if (c.layerToggleTargetId == layerId) null else c.layerToggleTargetId,
+                                            layerToggleFallbackId = if (c.layerToggleFallbackId == layerId) null else c.layerToggleFallbackId
+                                        )
+                                    }
+                                )
+                            }
+                            if (liveEditActiveLayerId == layerId) {
+                                liveEditActiveLayerId = LAYER_ID_MAIN
+                            }
+                            liveEditHiddenLayerIds = liveEditHiddenLayerIds - layerId
+                        }
+                    },
+                    onClose = { showLiveLayersSheet = false }
                 )
             }
         }
@@ -2412,7 +2614,8 @@ private fun WebPlayerScreenContent(
                 val isCluster = activeSelectedControl.controlType == ControlType.ANALOG_STICK ||
                     activeSelectedControl.controlType == ControlType.DPAD_CLUSTER ||
                     activeSelectedControl.controlType == ControlType.WASD_CLUSTER ||
-                    activeSelectedControl.controlType == ControlType.TOUCHPAD
+                    activeSelectedControl.controlType == ControlType.TOUCHPAD ||
+                    activeSelectedControl.controlType == ControlType.INVISIBLE_TOUCHPAD
                 CommandPickerSheetContent(
                     title = "Rebind '${activeSelectedControl.label}'",
                     includeClusters = isCluster,
@@ -2438,9 +2641,26 @@ private fun WebPlayerScreenContent(
             ) {
                 ControlInspectorSheetContent(
                     control = activeSelectedControl,
+                    availableLayers = activeLiveDraft.resolvedLayers(),
                     onChange = { updated ->
                         mutateLiveDraft(nextSelectedId = updated.id) { current ->
+                            var layers = current.resolvedLayers()
+                            if (updated.controlType == ControlType.INVISIBLE_TOUCHPAD &&
+                                layers.none { it.id == LAYER_ID_BG_TOUCHPAD }
+                            ) {
+                                layers = (listOf(
+                                    LayoutLayer(
+                                        id = LAYER_ID_BG_TOUCHPAD,
+                                        name = "Touchpad Background",
+                                        zOrder = -1000,
+                                        defaultVisible = true,
+                                        isLocked = false,
+                                        isBackgroundTouchpadLayer = true
+                                    )
+                                ) + layers).sortedBy { it.zOrder }
+                            }
                             current.copy(
+                                layers = layers,
                                 controls = current.controls.map { c ->
                                     if (c.id == updated.id) updated else c
                                 }

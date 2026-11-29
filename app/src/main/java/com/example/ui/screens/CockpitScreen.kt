@@ -1121,10 +1121,10 @@ fun ProfileMiniMapCanvas(
             val cy = control.yPercent * size.height
             val color = Color(control.accent.hex)
             val r = when (control.controlType) {
-                ControlType.TOUCHPAD -> 18.dp.toPx()
+                ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD -> 18.dp.toPx()
                 ControlType.ANALOG_STICK, ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> 14.dp.toPx()
                 ControlType.SHOULDER_PADDLE -> 10.dp.toPx()
-                ControlType.BUTTON -> 7.5.dp.toPx()
+                ControlType.BUTTON, ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> 7.5.dp.toPx()
             }
             drawCircle(
                 color = color.copy(alpha = 0.25f),
