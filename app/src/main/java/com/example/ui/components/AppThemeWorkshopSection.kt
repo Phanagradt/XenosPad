@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,6 +43,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,6 +87,7 @@ fun AppThemeWorkshopSection(
     onToggleFollowCreator: (String, String) -> Unit
 ) {
     val palette = rememberPlatformFeaturePalette(AppFeatureSection.WORKSHOP)
+    var inspectingTheme by remember { mutableStateOf<AppThemeWorkshopItem?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -298,6 +305,8 @@ fun AppThemeWorkshopSection(
                             color = if (isActive) GeForceLime else Color(cfg.accentPrimaryHex).copy(alpha = 0.45f),
                             shape = shape
                         )
+                        .clip(shape)
+                        .clickable { inspectingTheme = item }
                         .testTag("workshop_app_theme_card_${item.id}")
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -312,7 +321,7 @@ fun AppThemeWorkshopSection(
                                 username = item.authorName,
                                 frameItem = null,
                                 size = 38.dp,
-                                onClick = { onOpenAuthorProfile(item.ownerId) }
+                                onClick = { if (item.ownerId.isNotBlank()) onOpenAuthorProfile(item.ownerId) }
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -325,7 +334,10 @@ fun AppThemeWorkshopSection(
                                 Text(
                                     text = "by ${item.authorName}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable(enabled = item.ownerId.isNotBlank()) {
+                                        onOpenAuthorProfile(item.ownerId)
+                                    }
                                 )
                             }
 
@@ -429,28 +441,68 @@ fun AppThemeWorkshopSection(
                                 )
                             }
 
-                            Button(
-                                onClick = { onDownloadAndApply(item) },
-                                colors = ButtonDefaults.buttonColors(containerColor = GeForceLime),
-                                contentPadding = PaddingValues(horizontal = 14.dp),
-                                modifier = Modifier
-                                    .height(38.dp)
-                                    .testTag("workshop_apply_app_theme_${item.id}")
-                            ) {
-                                Icon(Icons.Default.Download, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = if (isActive) "Applied" else "Download & Apply",
-                                    color = Color.Black,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { inspectingTheme = item },
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .testTag("workshop_view_app_theme_${item.id}")
+                                ) {
+                                    Icon(Icons.Default.Visibility, contentDescription = "View Details", modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("View", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                Button(
+                                    onClick = { onDownloadAndApply(item) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = GeForceLime),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier
+                                        .height(38.dp)
+                                        .testTag("workshop_apply_app_theme_${item.id}")
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isActive) "Applied" else "Apply",
+                                        color = Color.Black,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    inspectingTheme?.let { selected ->
+        val liveItem = workshopAppThemes.firstOrNull { it.id == selected.id } ?: selected
+        AppThemeDetailSheet(
+            item = liveItem,
+            isLiked = liveItem.id in likedAppThemeIds,
+            isOwner = currentUserUid != null && liveItem.ownerId == currentUserUid,
+            isActive = activeCustomTheme?.id == liveItem.id,
+            isFollowing = liveItem.ownerId in myFollowingUids,
+            onDismiss = { inspectingTheme = null },
+            onDownloadAndApply = {
+                onDownloadAndApply(liveItem)
+                inspectingTheme = null
+            },
+            onToggleLike = { onToggleLike(liveItem) },
+            onDelete = {
+                onDeleteWorkshopTheme(liveItem.id)
+                inspectingTheme = null
+            },
+            onOpenAuthorProfile = { uid ->
+                inspectingTheme = null
+                onOpenAuthorProfile(uid)
+            },
+            onToggleFollowCreator = onToggleFollowCreator
+        )
     }
 }
 

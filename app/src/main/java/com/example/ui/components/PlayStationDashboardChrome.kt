@@ -101,7 +101,9 @@ fun Ps5TopHeaderBar(
     onOpenProfile: () -> Unit,
     onOpenAdminPanel: () -> Unit,
     unreadNotificationCount: Int = 0,
-    onOpenNotifications: () -> Unit = {}
+    onOpenNotifications: () -> Unit = {},
+    pendingFriendRequestsCount: Int = 0,
+    onOpenFriends: () -> Unit = {}
 ) {
     val clockLabel = remember {
         SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
@@ -187,6 +189,13 @@ fun Ps5TopHeaderBar(
                         AdminRoleBadge(size = 22.dp)
                     }
                 }
+                FriendsChatTopBarButton(
+                    pendingCount = pendingFriendRequestsCount,
+                    tint = Color.White,
+                    onClick = onOpenFriends,
+                    buttonSize = 32.dp,
+                    iconSize = 19.dp
+                )
                 NotificationBellButton(
                     unreadCount = unreadNotificationCount,
                     tint = Color.White,

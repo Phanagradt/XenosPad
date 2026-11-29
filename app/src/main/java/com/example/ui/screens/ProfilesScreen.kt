@@ -109,6 +109,7 @@ fun ProfilesScreen(
     onDownloadWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
     onToggleLikeWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
     onDeleteWorkshopLayout: (String) -> Unit = {},
+    onOpenAuthorProfile: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalNexusStrings.current
@@ -145,15 +146,9 @@ fun ProfilesScreen(
             .background(palette.pageBrush),
         contentAlignment = Alignment.TopCenter
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 880.dp)
-        ) {
+        val headerBlock: @Composable () -> Unit = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 PlatformFeatureHeader(
@@ -204,7 +199,13 @@ fun ProfilesScreen(
                     testTagPrefix = "profiles_tab"
                 )
             }
+        }
 
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 880.dp)
+        ) {
             if (activeTab == 1) {
                 LayoutWorkshopTabContent(
                     cloudUser = cloudUser,
@@ -221,88 +222,88 @@ fun ProfilesScreen(
                     },
                     onDownloadLayout = onDownloadWorkshopLayout,
                     onToggleLike = onToggleLikeWorkshopLayout,
-                    onDeleteLayout = onDeleteWorkshopLayout
+                    onDeleteLayout = onDeleteWorkshopLayout,
+                    onOpenAuthorProfile = onOpenAuthorProfile,
+                    topHeader = headerBlock
                 )
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    CloudSaveCompactBanner(
-                        user = cloudUser,
-                        syncState = cloudSyncState,
-                        onSignInClick = onCloudSignIn,
-                        onSyncNowClick = onCloudSyncNow
-                    )
-
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text(strings.profilesSearchHint) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = palette.pillShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profiles_search_input")
-                    )
-
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(
-                                selected = selectedGenre == null,
-                                onClick = { selectedGenre = null },
-                                label = { Text(strings.commonAll) }
-                            )
-                        }
-                        items(GameGenre.entries) { genre ->
-                            FilterChip(
-                                selected = selectedGenre == genre,
-                                onClick = { selectedGenre = if (selectedGenre == genre) null else genre },
-                                label = { Text(genre.displayName) }
-                            )
+                    item(key = "profiles_header_block") {
+                        headerBlock()
+                    }
+                    item(key = "profiles_cloud_banner") {
+                        CloudSaveCompactBanner(
+                            user = cloudUser,
+                            syncState = cloudSyncState,
+                            onSignInClick = onCloudSignIn,
+                            onSyncNowClick = onCloudSyncNow
+                        )
+                    }
+                    item(key = "profiles_search_bar") {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text(strings.profilesSearchHint) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            singleLine = true,
+                            shape = palette.pillShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profiles_search_input")
+                        )
+                    }
+                    item(key = "profiles_genre_chips") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = selectedGenre == null,
+                                    onClick = { selectedGenre = null },
+                                    label = { Text(strings.commonAll) }
+                                )
+                            }
+                            items(GameGenre.entries) { genre ->
+                                FilterChip(
+                                    selected = selectedGenre == genre,
+                                    onClick = { selectedGenre = if (selectedGenre == genre) null else genre },
+                                    label = { Text(genre.displayName) }
+                                )
+                            }
                         }
                     }
-                }
 
-                Spacer(Modifier.height(8.dp))
-
-                if (filtered.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Default.Gamepad,
-                                contentDescription = null,
-                                tint = palette.accent,
-                                modifier = Modifier.size(48.dp)
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = strings.profilesEmptyTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = palette.textPrimary
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = strings.profilesEmptySub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textSecondary
-                            )
+                    if (filtered.isEmpty()) {
+                        item(key = "profiles_empty_state") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp, horizontal = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Gamepad,
+                                    contentDescription = null,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(48.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = strings.profilesEmptyTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.textPrimary
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = strings.profilesEmptySub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary
+                                )
+                            }
                         }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    } else {
                         items(filtered, key = { it.id }) { profile ->
                             ProfileCard(
                                 profile = profile,
@@ -451,7 +452,8 @@ private fun ProfileCard(
                         fontWeight = FontWeight.Bold,
                         color = palette.textPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (isActive) {
                         Surface(
@@ -462,6 +464,8 @@ private fun ProfileCard(
                                 text = strings.commonActive,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.accent,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }

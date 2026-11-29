@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -138,13 +140,21 @@ fun TestArenaScreen(
         activeProfile?.let { InputBridge.initProfileLayers(it) }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(palette.pageBrush)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
+        val scrollState = rememberScrollState()
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isCompactLandscape) Modifier.verticalScroll(scrollState) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
         PlatformFeatureHeader(
             title = strings.sandboxTitle,
             subtitle = activeProfile?.let { "${it.name} • ${it.controls.size} ${strings.commonControlsSuffix}" }
@@ -229,7 +239,7 @@ fun TestArenaScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1.35f)
+                .then(if (isCompactLandscape) Modifier.height(260.dp) else Modifier.weight(1.35f))
                 .clip(RoundedCornerShape(18.dp))
                 .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
                 .testTag("sandbox_viewport")
@@ -374,7 +384,7 @@ fun TestArenaScreen(
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.65f)
+                    .then(if (isCompactLandscape) Modifier.height(180.dp) else Modifier.weight(0.65f))
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -486,6 +496,7 @@ fun TestArenaScreen(
                     }
                 }
             }
+        }
         }
     }
 }

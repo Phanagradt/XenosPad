@@ -344,9 +344,11 @@ test("Public profiles: signed-in get allowed, list blocked, owner-only write & s
     })
   );
 
-  // Bob can view Alice's public profile by UID, but cannot list all profiles or overwrite hers
+  // Bob can view Alice's public profile by UID and browse bounded batches (<=50), but cannot list unbounded or overwrite hers
   await assertSucceeds(bobDb.collection("public_profiles").doc(ALICE_UID).get());
+  await assertSucceeds(bobDb.collection("public_profiles").limit(20).get());
   await assertFails(bobDb.collection("public_profiles").get());
+  await assertFails(bobDb.collection("public_profiles").limit(100).get());
   await assertFails(
     bobDb.collection("public_profiles").doc(ALICE_UID).update({
       username: "Hijacked",
@@ -587,9 +589,9 @@ test("Admin Management System: primary email gate, custom cosmetics, free shop v
   // Signed-in users can list cosmetic items (limit <= 100)
   await assertSucceeds(aliceDb.collection("cosmetic_items").limit(50).get());
 
-  // Only primary admin can search/list public profiles by username
-  await assertFails(aliceDb.collection("public_profiles").limit(20).get());
-  await assertFails(unverifiedAdminDb.collection("public_profiles").limit(20).get());
+  // Signed-in users can browse bounded public profiles (<=50) for Find Players; unbounded (>50) is blocked
+  await assertSucceeds(aliceDb.collection("public_profiles").limit(20).get());
+  await assertFails(aliceDb.collection("public_profiles").limit(100).get());
   await assertSucceeds(adminDb.collection("public_profiles").limit(50).get());
 
   // Alice CAN claim a FREE_SHOP item, and then equip it
@@ -911,6 +913,174 @@ test("App Themes Workshop: publish, browse, like/download +1, block tampering & 
   await assertFails(bobDb.collection("app_themes").doc("at_1").delete());
   await assertSucceeds(aliceDb.collection("app_themes").doc("at_1").delete());
 });
+
+test("Friends System & Direct Chat: enforce mutual request consent, block non-friend chat & eavesdropping", async () => {
+  const CHARLIE_UID = "charlie_uid_789";
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const reqId = `${ALICE_UID}__${BOB_UID}`;
+  const pairId = ALICE_UID < BOB_UID ? `${ALICE_UID}__${BOB_UID}` : `${BOB_UID}__${ALICE_UID}`;
+  const sortedMembers = ALICE_UID < BOB_UID ? [ALICE_UID, BOB_UID] : [BOB_UID, ALICE_UID];
+
+  await assertFails(unauthDb.collection("friend_requests").doc(reqId).get());
+  await assertFails(unauthDb.collection("direct_chats").doc(pairId).get());
+
+  // Alice CANNOT force a friendship without Bob's consent / incoming request
+  await assertFails(
+    aliceDb.collection("friendships").doc(pairId).set({
+      uidA: sortedMembers[0],
+      uidB: sortedMembers[1],
+      memberUids: sortedMembers,
+      nameA: "Alice",
+      nameB: "Bob",
+      createdAt: now,
+    })
+  );
+
+  // Alice CANNOT message Bob before they are friends
+  await assertFails(
+    aliceDb.collection("direct_chats").doc(pairId).set({
+      memberUids: sortedMembers,
+      lastMessageText: "Hey!",
+      lastSenderUid: ALICE_UID,
+      lastMessageAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice sends a valid friend request to Bob
+  await assertSucceeds(
+    aliceDb.collection("friend_requests").doc(reqId).set({
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      participantUids: [ALICE_UID, BOB_UID],
+      fromName: "Alice",
+      toName: "Bob",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Charlie cannot see Alice->Bob request or accept it; Alice cannot self-accept
+  await assertFails(charlieDb.collection("friend_requests").doc(reqId).get());
+  await assertFails(
+    charlieDb.collection("friend_requests").doc(reqId).update({
+      status: "ACCEPTED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("friend_requests").doc(reqId).update({
+      status: "ACCEPTED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob lists his participant requests, accepts the request, and creates the mutual friendship
+  await assertSucceeds(
+    bobDb.collection("friend_requests").where("participantUids", "array-contains", BOB_UID).limit(50).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("friend_requests").doc(reqId).update({
+      status: "ACCEPTED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("friendships").doc(pairId).set({
+      uidA: sortedMembers[0],
+      uidB: sortedMembers[1],
+      memberUids: sortedMembers,
+      nameA: "Alice",
+      nameB: "Bob",
+      createdAt: now,
+    })
+  );
+
+  // Both Alice and Bob can read their friendship list; Charlie cannot
+  await assertSucceeds(
+    aliceDb.collection("friendships").where("memberUids", "array-contains", ALICE_UID).limit(50).get()
+  );
+  await assertFails(charlieDb.collection("friendships").doc(pairId).get());
+
+  // Now Alice can start direct chat and send a message to Bob
+  await assertSucceeds(
+    aliceDb.collection("direct_chats").doc(pairId).set({
+      memberUids: sortedMembers,
+      lastMessageText: "Ready for GeForce NOW?",
+      lastSenderUid: ALICE_UID,
+      lastMessageAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("direct_chats").doc(pairId).collection("messages").doc("m1").set({
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      memberUids: sortedMembers,
+      text: "Ready for GeForce NOW?",
+      createdAt: now,
+    })
+  );
+
+  // Bob can list chat messages and reply
+  await assertSucceeds(
+    bobDb.collection("direct_chats").doc(pairId).collection("messages")
+      .where("memberUids", "array-contains", BOB_UID).limit(100).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("direct_chats").doc(pairId).collection("messages").doc("m2").set({
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      memberUids: sortedMembers,
+      text: "Joining lobby now!",
+      createdAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("direct_chats").doc(pairId).update({
+      lastMessageText: "Joining lobby now!",
+      lastSenderUid: BOB_UID,
+      lastMessageAt: new Date(Date.now() - 400),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Charlie cannot read messages or inject a fake message into Alice & Bob's chat
+  await assertFails(charlieDb.collection("direct_chats").doc(pairId).get());
+  await assertFails(
+    charlieDb.collection("direct_chats").doc(pairId).collection("messages").doc("m1").get()
+  );
+  await assertFails(
+    charlieDb.collection("direct_chats").doc(pairId).collection("messages").doc("m_hack").set({
+      senderUid: CHARLIE_UID,
+      senderName: "Charlie",
+      memberUids: sortedMembers,
+      text: "Intruder!",
+      createdAt: now,
+    })
+  );
+
+  // Either friend can remove the friendship; afterwards new messages are blocked
+  await assertSucceeds(aliceDb.collection("friendships").doc(pairId).delete());
+  await assertFails(
+    bobDb.collection("direct_chats").doc(pairId).collection("messages").doc("m3").set({
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      memberUids: sortedMembers,
+      text: "After unfriend",
+      createdAt: now,
+    })
+  );
+});
+
 
 
 

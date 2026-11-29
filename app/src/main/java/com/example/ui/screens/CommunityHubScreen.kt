@@ -31,15 +31,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -49,10 +52,14 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -125,6 +132,10 @@ import com.example.model.ControllerProfile
 import com.example.model.CosmeticItem
 import com.example.model.CosmeticItemType
 import com.example.model.CustomAppThemeConfig
+import com.example.model.DirectChatThread
+import com.example.model.FriendRequestItem
+import com.example.model.FriendSummary
+import com.example.model.FriendshipRelation
 import com.example.model.PostComment
 import com.example.model.ProfileClipPost
 import com.example.model.ThemeComment
@@ -139,6 +150,7 @@ import com.example.ui.components.NotificationBellButton
 import com.example.ui.components.PlatformAdaptiveProfileHeader
 import com.example.ui.components.PlatformSegmentedTabs
 import com.example.ui.components.VirtualControlCanvasItem
+import com.example.ui.components.WorkshopAuthorBannerCard
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Gamepad
 import com.example.ui.theme.GeForceLime
@@ -271,12 +283,23 @@ fun CommunityHubScreen(
     myFollowingUids: Set<String> = emptySet(),
     onToggleFollowCreator: (String, String) -> Unit = { _, _ -> },
     unreadNotificationCount: Int = 0,
-    onOpenNotifications: () -> Unit = {}
+    onOpenNotifications: () -> Unit = {},
+    friends: List<FriendSummary> = emptyList(),
+    incomingFriendRequests: List<FriendRequestItem> = emptyList(),
+    outgoingFriendRequests: List<FriendRequestItem> = emptyList(),
+    directChatThreads: List<DirectChatThread> = emptyList(),
+    discoveredPlayers: List<CommunityUserProfile> = emptyList(),
+    isSearchingPlayers: Boolean = false,
+    onSearchPlayers: (String) -> Unit = {},
+    onOpenDirectChat: (friendUid: String, friendName: String) -> Unit = { _, _ -> },
+    onAcceptFriendRequest: (FriendRequestItem) -> Unit = {},
+    onDeclineFriendRequest: (String) -> Unit = {},
+    onCancelFriendRequest: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
     val isPrimaryAdmin = cloudUser?.isPrimaryAdmin() == true
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
     var workshopSubTab by remember(initialWorkshopSubTab) { mutableIntStateOf(initialWorkshopSubTab.coerceIn(0, 2)) }
     var inspectingTheme by remember { mutableStateOf<ButtonThemePreset?>(null) }
     var inspectingPost by remember { mutableStateOf<CommunityTopicPost?>(null) }
@@ -299,7 +322,8 @@ fun CommunityHubScreen(
                             0 -> "Xenos Workshop"
                             1 -> "Cosmetic Shop"
                             2 -> "Community Posts"
-                            else -> myProfile?.username ?: "My Profile"
+                            3 -> myProfile?.username ?: "My Profile"
+                            else -> "Friends & Chat"
                         },
                         fontWeight = FontWeight.Bold
                     )
@@ -339,23 +363,45 @@ fun CommunityHubScreen(
                 .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val tabs = listOf(
-                    Triple(0, "Workshop", Icons.Default.Palette),
-                    Triple(1, "Shop", Icons.Default.Storefront),
-                    Triple(2, "Posts", Icons.Default.Forum),
-                    Triple(3, "Profile", Icons.Default.Person)
-                )
-                tabs.forEachIndexed { idx, (tabIdx, label, icon) ->
-                    SegmentedButton(
+            val friendsLabel = if (incomingFriendRequests.isNotEmpty()) {
+                "Friends (${incomingFriendRequests.size})"
+            } else {
+                "Friends"
+            }
+            val tabs = listOf(
+                Triple(0, "Workshop", Icons.Default.Palette),
+                Triple(1, "Shop", Icons.Default.Storefront),
+                Triple(2, "Posts", Icons.Default.Forum),
+                Triple(3, "Profile", Icons.Default.Person),
+                Triple(4, friendsLabel, Icons.Default.Group)
+            )
+            val tabRowState = rememberLazyListState()
+            LaunchedEffect(selectedTab) {
+                tabRowState.animateScrollToItem(selectedTab.coerceIn(0, 4))
+            }
+            LazyRow(
+                state = tabRowState,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(tabs, key = { it.first }) { (tabIdx, label, icon) ->
+                    FilterChip(
                         selected = selectedTab == tabIdx,
                         onClick = { selectedTab = tabIdx },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
-                        icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        modifier = Modifier.testTag("community_tab_${label.lowercase()}")
-                    ) {
-                        Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                        leadingIcon = {
+                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selectedTab == tabIdx) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("community_tab_${tabIdx}")
+                    )
                 }
             }
 
@@ -427,7 +473,8 @@ fun CommunityHubScreen(
                             onOpenUploadPicker = { showUploadLayoutDialog = true },
                             onDownloadLayout = onDownloadWorkshopLayout,
                             onToggleLike = onToggleLikeWorkshopLayout,
-                            onDeleteLayout = onDeleteWorkshopLayout
+                            onDeleteLayout = onDeleteWorkshopLayout,
+                            onOpenAuthorProfile = onOpenPublicProfile
                         )
                     }
                 }
@@ -458,7 +505,7 @@ fun CommunityHubScreen(
                 )
 
                 // 3 = My Profile
-                else -> ProfileContentBody(
+                3 -> ProfileContentBody(
                     isOwnProfile = true,
                     isPrimaryAdmin = isPrimaryAdmin,
                     currentUserUid = cloudUser?.uid,
@@ -488,6 +535,24 @@ fun CommunityHubScreen(
                     onToggleLikePost = onToggleLikePost,
                     onDeletePost = onDeletePost,
                     onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) }
+                )
+
+                // 4 = Friends & In-App Direct Chat
+                else -> FriendsTabContent(
+                    cloudUser = cloudUser,
+                    friends = friends,
+                    incomingRequests = incomingFriendRequests,
+                    outgoingRequests = outgoingFriendRequests,
+                    chatThreads = directChatThreads,
+                    discoveredPlayers = discoveredPlayers,
+                    isSearchingPlayers = isSearchingPlayers,
+                    onSignIn = onSignIn,
+                    onSearchPlayers = onSearchPlayers,
+                    onOpenUserProfile = onOpenPublicProfile,
+                    onOpenDirectChat = onOpenDirectChat,
+                    onAcceptRequest = onAcceptFriendRequest,
+                    onDeclineRequest = onDeclineFriendRequest,
+                    onCancelRequest = onCancelFriendRequest
                 )
             }
         }
@@ -635,7 +700,16 @@ fun UserProfileScreen(
     onDeletePostComment: (String, String, () -> Unit) -> Unit,
     onBack: () -> Unit,
     isFollowing: Boolean = false,
-    onToggleFollow: () -> Unit = {}
+    onToggleFollow: () -> Unit = {},
+    friendshipRelation: FriendshipRelation = FriendshipRelation.NONE,
+    incomingRequestForUser: FriendRequestItem? = null,
+    outgoingRequestIdForUser: String? = null,
+    onSendFriendRequest: () -> Unit = {},
+    onAcceptFriendRequest: (FriendRequestItem) -> Unit = {},
+    onDeclineFriendRequest: (String) -> Unit = {},
+    onCancelFriendRequest: (String) -> Unit = {},
+    onRemoveFriend: () -> Unit = {},
+    onOpenDirectChat: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -702,7 +776,16 @@ fun UserProfileScreen(
                 onDeletePost = onDeletePost,
                 onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) },
                 isFollowing = isFollowing,
-                onToggleFollow = onToggleFollow
+                onToggleFollow = onToggleFollow,
+                friendshipRelation = friendshipRelation,
+                incomingRequestForUser = incomingRequestForUser,
+                outgoingRequestIdForUser = outgoingRequestIdForUser,
+                onSendFriendRequest = onSendFriendRequest,
+                onAcceptFriendRequest = onAcceptFriendRequest,
+                onDeclineFriendRequest = onDeclineFriendRequest,
+                onCancelFriendRequest = onCancelFriendRequest,
+                onRemoveFriend = onRemoveFriend,
+                onOpenDirectChat = onOpenDirectChat
             )
         }
     }
@@ -1203,7 +1286,7 @@ private fun WorkshopThemeCard(
                 }
 
                 Text(
-                    text = "Open →",
+                    text = "View →",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -1496,7 +1579,16 @@ private fun ProfileContentBody(
     onDeletePost: (String) -> Unit,
     onOpenFullScreenImage: (ImageBitmap, String, String) -> Unit,
     isFollowing: Boolean = false,
-    onToggleFollow: (() -> Unit)? = null
+    onToggleFollow: (() -> Unit)? = null,
+    friendshipRelation: FriendshipRelation = FriendshipRelation.NONE,
+    incomingRequestForUser: FriendRequestItem? = null,
+    outgoingRequestIdForUser: String? = null,
+    onSendFriendRequest: () -> Unit = {},
+    onAcceptFriendRequest: (FriendRequestItem) -> Unit = {},
+    onDeclineFriendRequest: (String) -> Unit = {},
+    onCancelFriendRequest: (String) -> Unit = {},
+    onRemoveFriend: () -> Unit = {},
+    onOpenDirectChat: () -> Unit = {}
 ) {
     if (isOwnProfile && currentUserUid == null) {
         Box(modifier = Modifier.fillMaxSize().padding(top = 24.dp)) {
@@ -1544,6 +1636,22 @@ private fun ProfileContentBody(
                 isFollowing = isFollowing,
                 onToggleFollow = onToggleFollow
             )
+        }
+
+        if (!isOwnProfile && currentUserUid != null && profile != null) {
+            item(key = "profile_friend_action_bar") {
+                ProfileFriendActionBar(
+                    relation = friendshipRelation,
+                    incomingRequest = incomingRequestForUser,
+                    outgoingRequestId = outgoingRequestIdForUser,
+                    onSendFriendRequest = onSendFriendRequest,
+                    onAcceptFriendRequest = onAcceptFriendRequest,
+                    onDeclineFriendRequest = onDeclineFriendRequest,
+                    onCancelFriendRequest = onCancelFriendRequest,
+                    onRemoveFriend = onRemoveFriend,
+                    onOpenDirectChat = onOpenDirectChat
+                )
+            }
         }
 
         // Sub-tabs: Clips | Themes | Posts
@@ -1714,6 +1822,138 @@ private fun ProfileContentBody(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileFriendActionBar(
+    relation: FriendshipRelation,
+    incomingRequest: FriendRequestItem?,
+    outgoingRequestId: String?,
+    onSendFriendRequest: () -> Unit,
+    onAcceptFriendRequest: (FriendRequestItem) -> Unit,
+    onDeclineFriendRequest: (String) -> Unit,
+    onCancelFriendRequest: (String) -> Unit,
+    onRemoveFriend: () -> Unit,
+    onOpenDirectChat: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when (relation) {
+                FriendshipRelation.NONE -> {
+                    Button(
+                        onClick = onSendFriendRequest,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GeForceLime,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_add_friend_btn")
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add Friend", fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+
+                FriendshipRelation.OUTGOING_PENDING -> {
+                    OutlinedButton(
+                        onClick = { outgoingRequestId?.let(onCancelFriendRequest) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_cancel_friend_req_btn")
+                    ) {
+                        Icon(
+                            Icons.Default.HourglassTop,
+                            contentDescription = null,
+                            tint = TurboAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Friend Request Sent • Tap to Cancel", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                FriendshipRelation.INCOMING_PENDING -> {
+                    Button(
+                        onClick = { incomingRequest?.let(onAcceptFriendRequest) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GeForceLime,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("profile_accept_friend_btn")
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Accept Friend", fontWeight = FontWeight.ExtraBold)
+                    }
+                    OutlinedButton(
+                        onClick = { incomingRequest?.id?.let(onDeclineFriendRequest) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("profile_decline_friend_btn")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Decline", tint = MacroCoral, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Decline", color = MacroCoral)
+                    }
+                }
+
+                FriendshipRelation.FRIENDS -> {
+                    Button(
+                        onClick = onOpenDirectChat,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GeForceLime,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("profile_message_friend_btn")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Message", fontWeight = FontWeight.ExtraBold)
+                    }
+                    OutlinedButton(
+                        onClick = onRemoveFriend,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("profile_remove_friend_btn")
+                    ) {
+                        Icon(Icons.Default.PersonRemove, contentDescription = "Remove Friend", tint = MacroCoral, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Unfriend", color = MacroCoral)
+                    }
+                }
+
+                FriendshipRelation.SELF -> Unit
             }
         }
     }
@@ -1900,23 +2140,15 @@ private fun ThemeDetailSheet(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                CommunityAvatar(
-                    avatarBase64 = theme.authorAvatarBase64,
-                    username = theme.authorName,
-                    size = 44.dp,
-                    onClick = { if (theme.ownerId.isNotBlank()) onOpenAuthorProfile(theme.ownerId) }
-                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(theme.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Created by ${theme.authorName} • ${theme.gameTag}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TacticalCyan,
-                        modifier = Modifier.clickable {
-                            if (theme.ownerId.isNotBlank()) onOpenAuthorProfile(theme.ownerId)
-                        }
+                        text = "${theme.category} • ${theme.gameTag} • ${theme.downloadsCount} downloads",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (currentUserUid != null && currentUserUid == theme.ownerId) {
@@ -1925,6 +2157,14 @@ private fun ThemeDetailSheet(
                     }
                 }
             }
+
+            WorkshopAuthorBannerCard(
+                authorUid = theme.ownerId,
+                authorName = theme.authorName,
+                authorAvatarBase64 = theme.authorAvatarBase64,
+                subtitle = "Button Theme Creator",
+                onOpenAuthorProfile = onOpenAuthorProfile
+            )
 
             if (theme.description.isNotBlank()) {
                 Text(theme.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

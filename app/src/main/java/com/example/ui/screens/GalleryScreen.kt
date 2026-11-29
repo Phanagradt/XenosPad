@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -166,33 +167,38 @@ fun GalleryScreen(
 
     val palette = rememberPlatformFeaturePalette()
 
-    Column(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(164.dp),
         modifier = modifier
             .fillMaxSize()
-            .background(palette.pageBrush)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .background(palette.pageBrush),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        PlatformFeatureHeader(
-            title = strings.galleryTitle,
-            subtitle = strings.gallerySubtitle,
-            icon = Icons.Default.PhotoLibrary,
-            trailing = {
-                IconButton(
-                    onClick = { CaptureBridge.refreshGallery(context) },
-                    modifier = Modifier.testTag("gallery_refresh_button")
-                ) {
-                    Icon(
-                        Icons.Default.Refresh,
-                        contentDescription = strings.commonReset,
-                        tint = palette.accent
-                    )
+        item(key = "gallery_header", span = { GridItemSpan(maxLineSpan) }) {
+            PlatformFeatureHeader(
+                title = strings.galleryTitle,
+                subtitle = strings.gallerySubtitle,
+                icon = Icons.Default.PhotoLibrary,
+                trailing = {
+                    IconButton(
+                        onClick = { CaptureBridge.refreshGallery(context) },
+                        modifier = Modifier.testTag("gallery_refresh_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = strings.commonReset,
+                            tint = palette.accent
+                        )
+                    }
                 }
-            }
-        )
+            )
+        }
 
         // GeForce ShadowPlay-style capture deck
-        Card(
+        item(key = "gallery_capture_deck", span = { GridItemSpan(maxLineSpan) }) {
+            Card(
             shape = palette.cardShape,
             colors = CardDefaults.cardColors(containerColor = palette.cardBackground),
             modifier = Modifier
@@ -391,92 +397,86 @@ fun GalleryScreen(
                 }
             }
         }
+        }
 
         // Category Filter Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GalleryFilterTab.entries.forEach { tab ->
-                val count = when (tab) {
-                    GalleryFilterTab.ALL -> mediaItems.size
-                    GalleryFilterTab.SCREENSHOTS -> mediaItems.count { it.type == CaptureMediaType.SCREENSHOT }
-                    GalleryFilterTab.VIDEOS -> mediaItems.count { it.type != CaptureMediaType.SCREENSHOT }
+        item(key = "gallery_filter_row", span = { GridItemSpan(maxLineSpan) }) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(GalleryFilterTab.entries, key = { it.name }) { tab ->
+                    val count = when (tab) {
+                        GalleryFilterTab.ALL -> mediaItems.size
+                        GalleryFilterTab.SCREENSHOTS -> mediaItems.count { it.type == CaptureMediaType.SCREENSHOT }
+                        GalleryFilterTab.VIDEOS -> mediaItems.count { it.type != CaptureMediaType.SCREENSHOT }
+                    }
+                    val tabLabel = when (tab) {
+                        GalleryFilterTab.ALL -> strings.commonAll
+                        GalleryFilterTab.SCREENSHOTS -> strings.galleryScreenshotsTab
+                        GalleryFilterTab.VIDEOS -> strings.galleryVideosTab
+                    }
+                    FilterChip(
+                        selected = filterTab == tab,
+                        onClick = { filterTab = tab },
+                        label = { Text("$tabLabel ($count)") },
+                        modifier = Modifier.testTag("gallery_tab_${tab.name.lowercase()}")
+                    )
                 }
-                val tabLabel = when (tab) {
-                    GalleryFilterTab.ALL -> strings.commonAll
-                    GalleryFilterTab.SCREENSHOTS -> strings.galleryScreenshotsTab
-                    GalleryFilterTab.VIDEOS -> strings.galleryVideosTab
-                }
-                FilterChip(
-                    selected = filterTab == tab,
-                    onClick = { filterTab = tab },
-                    label = { Text("$tabLabel ($count)") },
-                    modifier = Modifier.testTag("gallery_tab_${tab.name.lowercase()}")
-                )
             }
         }
 
         // Gallery Grid or Empty State
         if (filteredItems.isEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
-            ) {
-                Column(
+            item(key = "gallery_empty_state", span = { GridItemSpan(maxLineSpan) }) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PhotoLibrary,
-                        contentDescription = null,
-                        tint = secondary.copy(alpha = 0.65f),
-                        modifier = Modifier.size(56.dp)
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = strings.galleryEmptyTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = strings.galleryEmptySubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 40.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PhotoLibrary,
+                            contentDescription = null,
+                            tint = secondary.copy(alpha = 0.65f),
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = strings.galleryEmptyTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = strings.galleryEmptySubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(164.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(filteredItems, key = { it.id }) { item ->
-                    GalleryMediaCard(
-                        item = item,
-                        onClick = { viewingItem = item },
-                        onPostToProfile = { postingClipItem = item },
-                        onShare = { shareMediaItem(context, item) },
-                        onDelete = {
-                            CaptureBridge.deleteMediaItem(context, item)
-                            onShowMessage("Deleted ${item.fileName}")
-                        }
-                    )
-                }
+            items(filteredItems, key = { it.id }) { item ->
+                GalleryMediaCard(
+                    item = item,
+                    onClick = { viewingItem = item },
+                    onPostToProfile = { postingClipItem = item },
+                    onShare = { shareMediaItem(context, item) },
+                    onDelete = {
+                        CaptureBridge.deleteMediaItem(context, item)
+                        onShowMessage("Deleted ${item.fileName}")
+                    }
+                )
             }
         }
     }

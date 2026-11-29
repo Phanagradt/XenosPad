@@ -215,9 +215,7 @@ def summarize_changed_areas(prev_tag: str) -> list[str]:
 def build_release_body() -> str:
     tag = os.environ.get("TAG", "").strip()
     version_name = os.environ.get("VERSION_NAME", tag.lstrip("v")).strip()
-    version_code = os.environ.get("VERSION_CODE", "").strip()
     apk_name = os.environ.get("APK_NAME", f"XenosPad-{tag}.apk").strip()
-    cert_sha256 = os.environ.get("CERT_SHA256", "").strip()
 
     prev_tag = find_previous_tag(tag)
     notes_path = Path("RELEASE_NOTES.md")
@@ -251,14 +249,6 @@ def build_release_body() -> str:
     lines.append(
         f"Download `{apk_name}` below, or update directly inside **XenosPad → Settings → Updates** without uninstalling."
     )
-    lines.append("")
-    meta_parts = [f"`v{version_name}`"]
-    if version_code:
-        meta_parts.append(f"`versionCode: {version_code}`")
-    meta_parts.append("Package: `com.aistudio.nexuspad.vktrmz`")
-    lines.append("**Build Metadata:** " + " • ".join(meta_parts))
-    if cert_sha256:
-        lines.append(f"**Signing SHA-256:** `{cert_sha256}`")
     lines.append("")
 
     lines.append(f"## What's New in v{version_name}")

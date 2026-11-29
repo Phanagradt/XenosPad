@@ -300,35 +300,37 @@ fun PlatformFeatureHeader(
                     modifier = Modifier.size(21.dp)
                 )
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (isSteam) title.uppercase() else title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (palette.platformBadge.isNotBlank()) {
-                        Surface(
-                            shape = palette.pillShape,
-                            color = palette.accent.copy(alpha = 0.18f)
-                        ) {
-                            Text(
-                                text = palette.platformBadge,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = if (isXbox) palette.secondaryAccent else palette.accent,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (palette.platformBadge.isNotBlank()) {
+                    Surface(
+                        shape = palette.pillShape,
+                        color = palette.accent.copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = palette.platformBadge,
+                            fontSize = 9.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = if (isXbox) palette.secondaryAccent else palette.accent,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
+                Text(
+                    text = if (isSteam) title.uppercase() else title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,

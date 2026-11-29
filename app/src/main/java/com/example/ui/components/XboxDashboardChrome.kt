@@ -173,7 +173,9 @@ fun XboxTopHeaderBar(
     onOpenSettings: () -> Unit,
     onOpenAdminPanel: () -> Unit,
     unreadNotificationCount: Int = 0,
-    onOpenNotifications: () -> Unit = {}
+    onOpenNotifications: () -> Unit = {},
+    pendingFriendRequestsCount: Int = 0,
+    onOpenFriends: () -> Unit = {}
 ) {
     val clockLabel = remember {
         SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date()).lowercase(Locale.getDefault())
@@ -223,6 +225,13 @@ fun XboxTopHeaderBar(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    FriendsChatTopBarButton(
+                        pendingCount = pendingFriendRequestsCount,
+                        tint = Color.White,
+                        onClick = onOpenFriends,
+                        buttonSize = 32.dp,
+                        iconSize = 18.dp
+                    )
                     NotificationBellButton(
                         unreadCount = unreadNotificationCount,
                         tint = Color.White,
@@ -257,6 +266,13 @@ fun XboxTopHeaderBar(
                         modifier = Modifier.weight(1f)
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        FriendsChatTopBarButton(
+                            pendingCount = pendingFriendRequestsCount,
+                            tint = Color.White,
+                            onClick = onOpenFriends,
+                            buttonSize = 32.dp,
+                            iconSize = 18.dp
+                        )
                         NotificationBellButton(
                             unreadCount = unreadNotificationCount,
                             tint = Color.White,

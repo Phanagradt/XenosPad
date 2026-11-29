@@ -30,6 +30,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
     function isValidShareCode(code) {
       return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
     }
@@ -423,10 +427,10 @@ service cloud.firestore {
     }
 
     match /public_profiles/{userId} {
-      // Any signed-in user can view another creator's public profile by UID;
-      // listing/searching profiles is strictly restricted to the primary admin.
+      // Signed-in players can view any public profile by UID and browse/search bounded batches
+      // (zero PII — only public username, bio, avatar, roles, equipped cosmetics, and follow counts).
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isPrimaryAdmin() && request.query.limit <= 50;
+      allow list: if isSignedIn() && request.query.limit <= 50;
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
@@ -965,6 +969,195 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(themeId) && isValidId(userId) && request.auth.uid == userId;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Friends System & Friend-Gated Direct Chat
+    // -------------------------------------------------------------------------
+
+    function isValidFriendRequest(data) {
+      return isValidString(data.fromUid, 1, 128) &&
+             isValidString(data.toUid, 1, 128) &&
+             data.fromUid != data.toUid &&
+             data.participantUids is list &&
+             data.participantUids.size() == 2 &&
+             data.participantUids[0] == data.fromUid &&
+             data.participantUids[1] == data.toUid &&
+             isValidString(data.fromName, 1, 50) &&
+             isValidString(data.toName, 1, 50) &&
+             (!('fromAvatarBase64' in data) || isValidString(data.fromAvatarBase64, 0, 350000)) &&
+             (!('toAvatarBase64' in data) || isValidString(data.toAvatarBase64, 0, 350000)) &&
+             data.status in ['PENDING', 'ACCEPTED', 'DECLINED'];
+    }
+
+    function isValidFriendship(data) {
+      return isValidString(data.uidA, 1, 128) &&
+             isValidString(data.uidB, 1, 128) &&
+             data.uidA < data.uidB &&
+             data.memberUids is list &&
+             data.memberUids.size() == 2 &&
+             data.memberUids[0] == data.uidA &&
+             data.memberUids[1] == data.uidB &&
+             isValidString(data.nameA, 1, 50) &&
+             isValidString(data.nameB, 1, 50) &&
+             (!('avatarA' in data) || isValidString(data.avatarA, 0, 350000)) &&
+             (!('avatarB' in data) || isValidString(data.avatarB, 0, 350000));
+    }
+
+    function hasIncomingFriendRequestForAccept(data) {
+      let otherUid = data.uidA == request.auth.uid ? data.uidB : data.uidA;
+      return exists(/databases/$(database)/documents/friend_requests/$(otherUid + '__' + request.auth.uid));
+    }
+
+    match /friend_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) &&
+                    (resource == null || request.auth.uid in resource.data.participantUids);
+      allow list: if isSignedIn() &&
+                     request.query.limit <= 50 &&
+                     request.auth.uid in resource.data.participantUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().fromUid == request.auth.uid &&
+                       requestId == (incoming().fromUid + '__' + incoming().toUid) &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll([
+                         'fromUid', 'toUid', 'participantUids', 'fromName', 'toName',
+                         'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'fromUid', 'toUid', 'participantUids', 'fromName', 'fromAvatarBase64',
+                         'toName', 'toAvatarBase64', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidFriendRequest(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       existing().toUid == request.auth.uid &&
+                       existing().status == 'PENDING' &&
+                       incoming().status in ['ACCEPTED', 'DECLINED'] &&
+                       incoming().fromUid == existing().fromUid &&
+                       incoming().toUid == existing().toUid &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().fromName == existing().fromName &&
+                       incoming().toName == existing().toName &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                       isValidFriendRequest(incoming());
+
+      allow delete: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    match /friendships/{friendshipId} {
+      allow get: if isSignedIn() && isValidId(friendshipId) &&
+                    (resource == null || request.auth.uid in resource.data.memberUids);
+      allow list: if isSignedIn() &&
+                     request.query.limit <= 100 &&
+                     request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(friendshipId) &&
+                       isValidFriendship(incoming()) &&
+                       friendshipId == (incoming().uidA + '__' + incoming().uidB) &&
+                       request.auth.uid in incoming().memberUids &&
+                       hasIncomingFriendRequestForAccept(incoming()) &&
+                       incoming().keys().hasAll([
+                         'uidA', 'uidB', 'memberUids', 'nameA', 'nameB', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uidA', 'uidB', 'memberUids', 'nameA', 'avatarA', 'nameB', 'avatarB', 'createdAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if false;
+      allow delete: if isSignedIn() &&
+                       isValidId(friendshipId) &&
+                       request.auth.uid in existing().memberUids;
+    }
+
+    match /direct_chats/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId) &&
+                    (resource == null || request.auth.uid in resource.data.memberUids);
+      allow list: if isSignedIn() &&
+                     request.query.limit <= 50 &&
+                     request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       exists(/databases/$(database)/documents/friendships/$(chatId)) &&
+                       incoming().memberUids is list &&
+                       incoming().memberUids.size() == 2 &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().memberUids == get(/databases/$(database)/documents/friendships/$(chatId)).data.memberUids &&
+                       incoming().lastSenderUid == request.auth.uid &&
+                       isValidString(incoming().lastMessageText, 0, 500) &&
+                       incoming().keys().hasAll([
+                         'memberUids', 'lastMessageText', 'lastSenderUid',
+                         'lastMessageAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'memberUids', 'lastMessageText', 'lastSenderUid',
+                         'lastMessageAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().lastMessageAt is timestamp && incoming().lastMessageAt <= request.time &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       request.auth.uid in existing().memberUids &&
+                       exists(/databases/$(database)/documents/friendships/$(chatId)) &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().lastSenderUid == request.auth.uid &&
+                       isValidString(incoming().lastMessageText, 0, 500) &&
+                       incoming().lastMessageAt is timestamp && incoming().lastMessageAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'lastMessageText', 'lastSenderUid', 'lastMessageAt', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) &&
+                      (resource == null || request.auth.uid in resource.data.memberUids);
+        allow list: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       request.query.limit <= 100 &&
+                       request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         exists(/databases/$(database)/documents/friendships/$(chatId)) &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().memberUids is list &&
+                         incoming().memberUids.size() == 2 &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/friendships/$(chatId)).data.memberUids &&
+                         isValidString(incoming().senderName, 1, 50) &&
+                         (!('senderAvatarBase64' in incoming()) || isValidString(incoming().senderAvatarBase64, 0, 350000)) &&
+                         isValidString(incoming().text, 1, 1000) &&
+                         incoming().keys().hasAll([
+                           'senderUid', 'senderName', 'memberUids', 'text', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'senderUid', 'senderName', 'senderAvatarBase64', 'memberUids', 'text', 'createdAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+        allow delete: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         existing().senderUid == request.auth.uid;
       }
     }
   }

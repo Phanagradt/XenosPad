@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,6 +65,7 @@ import com.example.model.BindingDomain
 import com.example.model.ControllerProfile
 import com.example.model.GameGenre
 import com.example.ui.components.PlatformFeatureCard
+import com.example.ui.components.WorkshopLayoutDetailSheet
 import com.example.ui.components.rememberPlatformFeaturePalette
 import com.example.ui.theme.MacroCoral
 import com.example.ui.theme.MacroViolet
@@ -83,11 +85,14 @@ internal fun LayoutWorkshopTabContent(
     onOpenUploadPicker: () -> Unit,
     onDownloadLayout: (WorkshopLayoutItem) -> Unit,
     onToggleLike: (WorkshopLayoutItem) -> Unit,
-    onDeleteLayout: (String) -> Unit
+    onDeleteLayout: (String) -> Unit,
+    onOpenAuthorProfile: (String) -> Unit = {},
+    topHeader: (@Composable () -> Unit)? = null
 ) {
     val palette = rememberPlatformFeaturePalette()
     var searchQuery by remember { mutableStateOf("") }
     var selectedGenre by remember { mutableStateOf<GameGenre?>(null) }
+    var inspectingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
 
     LaunchedEffect(cloudUser?.uid) {
         if (cloudUser != null && workshopLayouts.isEmpty()) {
@@ -96,45 +101,49 @@ internal fun LayoutWorkshopTabContent(
     }
 
     if (cloudUser == null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            PlatformFeatureCard(highlighted = true) {
-                Icon(
-                    imageVector = Icons.Default.Storefront,
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(36.dp)
-                )
-                Text(
-                    text = "Community Layout Workshop",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary
-                )
-                Text(
-                    text = "Sign in with Google to browse touch layouts built by other players, download them in one tap, and upload your own custom layouts.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary
-                )
-                Button(
-                    onClick = onSignInClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent
-                    ),
-                    shape = palette.pillShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("layout_workshop_signin_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Sign in with Google", fontWeight = FontWeight.Bold)
+            if (topHeader != null) {
+                item(key = "layout_ws_top_header_signedout") { topHeader() }
+            }
+            item(key = "layout_ws_signin_card") {
+                PlatformFeatureCard(highlighted = true) {
+                    Icon(
+                        imageVector = Icons.Default.Storefront,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Text(
+                        text = "Community Layout Workshop",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        text = "Sign in with Google to browse touch layouts built by other players, view full details, download them in one tap, and upload your own custom layouts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Button(
+                        onClick = onSignInClick,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
+                        ),
+                        shape = palette.pillShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("layout_workshop_signin_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sign in with Google", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -153,13 +162,18 @@ internal fun LayoutWorkshopTabContent(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (topHeader != null) {
+            item(key = "layout_ws_top_header") {
+                topHeader()
+            }
+        }
+
+        item(key = "layout_ws_actions_row") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -202,7 +216,9 @@ internal fun LayoutWorkshopTabContent(
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh Workshop", modifier = Modifier.size(18.dp))
                 }
             }
+        }
 
+        item(key = "layout_ws_search") {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -214,7 +230,9 @@ internal fun LayoutWorkshopTabContent(
                     .fillMaxWidth()
                     .testTag("layout_workshop_search_input")
             )
+        }
 
+        item(key = "layout_ws_genres") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     FilterChip(
@@ -235,21 +253,23 @@ internal fun LayoutWorkshopTabContent(
 
         when {
             isLoading && workshopLayouts.isEmpty() -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = palette.accent)
+                item(key = "layout_ws_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = palette.accent)
+                    }
                 }
             }
             filtered.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                item(key = "layout_ws_empty") {
                     Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp, horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -273,24 +293,45 @@ internal fun LayoutWorkshopTabContent(
                 }
             }
             else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(filtered, key = { it.id }) { item ->
-                        WorkshopLayoutCard(
-                            item = item,
-                            isLiked = item.id in likedIds,
-                            isOwner = item.ownerId == cloudUser.uid,
-                            onDownload = { onDownloadLayout(item) },
-                            onToggleLike = { onToggleLike(item) },
-                            onDelete = { onDeleteLayout(item.id) }
-                        )
-                    }
+                items(filtered, key = { it.id }) { item ->
+                    WorkshopLayoutCard(
+                        item = item,
+                        isLiked = item.id in likedIds,
+                        isOwner = item.ownerId == cloudUser.uid,
+                        onViewDetails = { inspectingLayout = item },
+                        onOpenAuthorProfile = {
+                            if (item.ownerId.isNotBlank()) onOpenAuthorProfile(item.ownerId)
+                        },
+                        onDownload = { onDownloadLayout(item) },
+                        onToggleLike = { onToggleLike(item) },
+                        onDelete = { onDeleteLayout(item.id) }
+                    )
                 }
             }
         }
+    }
+
+    inspectingLayout?.let { selected ->
+        val liveItem = workshopLayouts.firstOrNull { it.id == selected.id } ?: selected
+        WorkshopLayoutDetailSheet(
+            item = liveItem,
+            isLiked = liveItem.id in likedIds,
+            isOwner = liveItem.ownerId == cloudUser.uid,
+            onDismiss = { inspectingLayout = null },
+            onDownload = {
+                onDownloadLayout(liveItem)
+                inspectingLayout = null
+            },
+            onToggleLike = { onToggleLike(liveItem) },
+            onDelete = {
+                onDeleteLayout(liveItem.id)
+                inspectingLayout = null
+            },
+            onOpenAuthorProfile = { uid ->
+                inspectingLayout = null
+                onOpenAuthorProfile(uid)
+            }
+        )
     }
 }
 
@@ -299,6 +340,8 @@ private fun WorkshopLayoutCard(
     item: WorkshopLayoutItem,
     isLiked: Boolean,
     isOwner: Boolean,
+    onViewDetails: () -> Unit,
+    onOpenAuthorProfile: () -> Unit,
     onDownload: () -> Unit,
     onToggleLike: () -> Unit,
     onDelete: () -> Unit
@@ -312,13 +355,21 @@ private fun WorkshopLayoutCard(
     val comboCount = item.profile.controls.count { it.binding.domain == BindingDomain.COMBO }
 
     PlatformFeatureCard(
-        modifier = Modifier.testTag("workshop_layout_card_${item.id}")
+        modifier = Modifier
+            .clickable(onClick = onViewDetails)
+            .testTag("workshop_layout_card_${item.id}")
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            CommunityAvatar(
+                avatarBase64 = item.authorAvatarBase64,
+                username = item.authorName,
+                size = 38.dp,
+                onClick = if (item.ownerId.isNotBlank()) onOpenAuthorProfile else null
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.name,
@@ -336,25 +387,16 @@ private fun WorkshopLayoutCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(top = 2.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = null,
-                        tint = palette.textSecondary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "by ${item.authorName} • ${item.profile.controls.size} controls",
-                        fontSize = 11.sp,
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "by ${item.authorName} • ${item.profile.controls.size} controls",
+                    fontSize = 11.sp,
+                    color = TacticalCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(enabled = item.ownerId.isNotBlank()) {
+                        onOpenAuthorProfile()
+                    }
+                )
             }
             if (isOwner) {
                 IconButton(
@@ -375,7 +417,7 @@ private fun WorkshopLayoutCard(
                 text = item.description,
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary,
-                maxLines = 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -387,8 +429,8 @@ private fun WorkshopLayoutCard(
         ) {
             Box(
                 modifier = Modifier
-                    .width(120.dp)
-                    .height(68.dp)
+                    .width(116.dp)
+                    .height(66.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFF0A0F18))
                     .border(1.dp, palette.cardBorder, RoundedCornerShape(10.dp))
@@ -411,28 +453,44 @@ private fun WorkshopLayoutCard(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
-                        onClick = onToggleLike,
+                        onClick = onViewDetails,
                         shape = palette.pillShape,
                         contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier
-                            .height(48.dp)
+                            .height(44.dp)
+                            .testTag("view_workshop_layout_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Visibility,
+                            contentDescription = "View details",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("View", fontSize = 12.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onToggleLike,
+                        shape = palette.pillShape,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier
+                            .height(44.dp)
                             .testTag("like_workshop_layout_${item.id}")
                     ) {
                         Icon(
                             imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "Like layout",
                             tint = if (isLiked) MacroCoral else palette.textSecondary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(3.dp))
                         Text(
                             text = "${item.likesCount}",
                             color = palette.textPrimary,
-                            fontSize = 12.sp
+                            fontSize = 11.sp
                         )
                     }
                     Button(
@@ -442,16 +500,16 @@ private fun WorkshopLayoutCard(
                             contentColor = palette.onAccent
                         ),
                         shape = palette.pillShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .height(44.dp)
                             .testTag("download_workshop_layout_${item.id}")
                     ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Download (${item.downloadsCount})",
+                            text = "${item.downloadsCount}",
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

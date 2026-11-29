@@ -266,7 +266,9 @@ fun NintendoSwitchTopHeaderBar(
     onToggleDarkMode: () -> Unit,
     onOpenAdminPanel: () -> Unit,
     unreadNotificationCount: Int = 0,
-    onOpenNotifications: () -> Unit = {}
+    onOpenNotifications: () -> Unit = {},
+    pendingFriendRequestsCount: Int = 0,
+    onOpenFriends: () -> Unit = {}
 ) {
     val palette = remember(isDarkMode) { switchPaletteFor(isDarkMode) }
     val context = LocalContext.current
@@ -372,6 +374,14 @@ fun NintendoSwitchTopHeaderBar(
                     AdminRoleBadge(size = 22.dp)
                 }
             }
+
+            FriendsChatTopBarButton(
+                pendingCount = pendingFriendRequestsCount,
+                tint = palette.primaryText,
+                onClick = onOpenFriends,
+                buttonSize = 30.dp,
+                iconSize = 18.dp
+            )
 
             NotificationBellButton(
                 unreadCount = unreadNotificationCount,

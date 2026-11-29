@@ -126,7 +126,9 @@ fun PlatformTopBar(
     onOpenPublicProfile: (String) -> Unit = {},
     onToggleNintendoSwitchDarkMode: () -> Unit = {},
     unreadNotificationCount: Int = 0,
-    onOpenNotifications: () -> Unit = {}
+    onOpenNotifications: () -> Unit = {},
+    pendingFriendRequestsCount: Int = 0,
+    onOpenFriends: () -> Unit = {}
 ) {
     val clockLabel = remember {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
@@ -220,6 +222,14 @@ fun PlatformTopBar(
                             )
                         }
                     }
+
+                    FriendsChatTopBarButton(
+                        pendingCount = pendingFriendRequestsCount,
+                        tint = Color.White,
+                        onClick = onOpenFriends,
+                        buttonSize = 30.dp,
+                        iconSize = 18.dp
+                    )
 
                     NotificationBellButton(
                         unreadCount = unreadNotificationCount,
@@ -326,19 +336,13 @@ fun PlatformTopBar(
                                 AdminRoleBadge(size = 22.dp)
                             }
                         }
-                        IconButton(
-                            onClick = onOpenEpicSocial,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("epic_topbar_social_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Group,
-                                contentDescription = "Epic Social Panel",
-                                tint = Color(0xFFD8D8D8),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        FriendsChatTopBarButton(
+                            pendingCount = pendingFriendRequestsCount,
+                            tint = Color(0xFFD8D8D8),
+                            onClick = onOpenFriends,
+                            buttonSize = 36.dp,
+                            iconSize = 20.dp
+                        )
                         IconButton(
                             onClick = onOpenWorkshop,
                             modifier = Modifier
@@ -397,7 +401,9 @@ fun PlatformTopBar(
                 onOpenSettings = onOpenXboxSettings,
                 onOpenAdminPanel = onOpenAdminPanel,
                 unreadNotificationCount = unreadNotificationCount,
-                onOpenNotifications = onOpenNotifications
+                onOpenNotifications = onOpenNotifications,
+                pendingFriendRequestsCount = pendingFriendRequestsCount,
+                onOpenFriends = onOpenFriends
             )
         }
 
@@ -413,7 +419,9 @@ fun PlatformTopBar(
                 onToggleDarkMode = onToggleNintendoSwitchDarkMode,
                 onOpenAdminPanel = onOpenAdminPanel,
                 unreadNotificationCount = unreadNotificationCount,
-                onOpenNotifications = onOpenNotifications
+                onOpenNotifications = onOpenNotifications,
+                pendingFriendRequestsCount = pendingFriendRequestsCount,
+                onOpenFriends = onOpenFriends
             )
         }
 
@@ -431,7 +439,9 @@ fun PlatformTopBar(
                 onOpenProfile = onOpenProfile,
                 onOpenAdminPanel = onOpenAdminPanel,
                 unreadNotificationCount = unreadNotificationCount,
-                onOpenNotifications = onOpenNotifications
+                onOpenNotifications = onOpenNotifications,
+                pendingFriendRequestsCount = pendingFriendRequestsCount,
+                onOpenFriends = onOpenFriends
             )
         }
 
@@ -464,6 +474,13 @@ fun PlatformTopBar(
                             AdminRoleBadge(size = 28.dp)
                         }
                     }
+                    FriendsChatTopBarButton(
+                        pendingCount = pendingFriendRequestsCount,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        onClick = onOpenFriends,
+                        buttonSize = 44.dp,
+                        iconSize = 22.dp
+                    )
                     NotificationBellButton(
                         unreadCount = unreadNotificationCount,
                         tint = MaterialTheme.colorScheme.onSurface,
@@ -534,6 +551,47 @@ fun NotificationBellButton(
             Icon(
                 imageVector = Icons.Default.Notifications,
                 contentDescription = "Notifications Inbox",
+                tint = tint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+    }
+}
+
+@Composable
+fun FriendsChatTopBarButton(
+    pendingCount: Int,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 36.dp,
+    iconSize: Dp = 20.dp
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = modifier
+            .size(buttonSize)
+            .testTag("topbar_friends_chat_btn")
+    ) {
+        BadgedBox(
+            badge = {
+                if (pendingCount > 0) {
+                    Badge(
+                        containerColor = Color(0xFF4CAF50),
+                        contentColor = Color.White
+                    ) {
+                        Text(
+                            text = if (pendingCount > 9) "9+" else "$pendingCount",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+        ) {
+            Icon(
+                imageVector = Icons.Default.Group,
+                contentDescription = "Friends & Chat",
                 tint = tint,
                 modifier = Modifier.size(iconSize)
             )

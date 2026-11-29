@@ -346,6 +346,68 @@
         "ownerId", "authorName", "name", "description", "basePlatformTheme",
         "themeJson", "published", "likesCount", "downloadsCount", "createdAt", "updatedAt"
       ]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Pending, accepted, or declined friend request between two players.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "fromName": { "type": "string" },
+        "fromAvatarBase64": { "type": "string" },
+        "toName": { "type": "string" },
+        "toAvatarBase64": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "DECLINED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "participantUids", "fromName", "toName", "status", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Confirmed mutual friendship edge keyed by canonical sorted uidA__uidB.",
+      "type": "object",
+      "properties": {
+        "uidA": { "type": "string" },
+        "uidB": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "nameA": { "type": "string" },
+        "avatarA": { "type": "string" },
+        "nameB": { "type": "string" },
+        "avatarB": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uidA", "uidB", "memberUids", "nameA", "nameB", "createdAt"]
+    },
+    "DirectChatThread": {
+      "title": "DirectChatThread",
+      "description": "Metadata thread for a 1-on-1 chat between two friends.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array" },
+        "lastMessageText": { "type": "string" },
+        "lastSenderUid": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "lastMessageText", "lastSenderUid", "lastMessageAt", "createdAt", "updatedAt"]
+    },
+    "DirectChatMessage": {
+      "title": "DirectChatMessage",
+      "description": "Individual message inside a friend-to-friend direct chat.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderAvatarBase64": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "memberUids", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -440,6 +502,22 @@
     "/layout_workshop/{layoutId}/likes/{userId}": {
       "schema": { "$ref": "#/entities/LikeRecord" },
       "description": "Per-user like records for Layout Workshop items."
+    },
+    "/friend_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests keyed by fromUid__toUid."
+    },
+    "/friendships/{friendshipId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Mutual friendships keyed by sorted uidA__uidB."
+    },
+    "/direct_chats/{chatId}": {
+      "schema": { "$ref": "#/entities/DirectChatThread" },
+      "description": "1-on-1 chat threads gated by confirmed friendship."
+    },
+    "/direct_chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectChatMessage" },
+      "description": "Messages inside a 1-on-1 friend chat."
     }
   }
 }

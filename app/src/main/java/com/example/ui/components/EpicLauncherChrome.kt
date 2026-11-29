@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Notifications
@@ -152,6 +153,8 @@ fun EpicLauncherSidebarContent(
     onOpenAdminPanel: () -> Unit,
     onExitEpicTheme: () -> Unit,
     onCloseDrawer: (() -> Unit)? = null,
+    pendingFriendRequestsCount: Int = 0,
+    onOpenFriends: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -285,8 +288,19 @@ fun EpicLauncherSidebarContent(
             }
         }
 
-        // Bottom Pinned Utility Section (exact Epic Launcher bottom-left pattern: Downloads / Settings / Username)
+        // Bottom Pinned Utility Section (exact Epic Launcher bottom-left pattern: Friends / Workshop / Settings / Username)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            EpicSidebarNavItem(
+                icon = Icons.Default.Group,
+                label = if (pendingFriendRequestsCount > 0) "Friends ($pendingFriendRequestsCount)" else "Friends & Chat",
+                selected = false,
+                accentColor = if (pendingFriendRequestsCount > 0) EpicOnlineGreen else null,
+                onClick = {
+                    onCloseDrawer?.invoke()
+                    onOpenFriends()
+                },
+                testTag = "epic_sidebar_friends"
+            )
             EpicSidebarNavItem(
                 icon = if (hasUpdateBadge) Icons.Default.Download else Icons.Default.Palette,
                 label = if (hasUpdateBadge) "Updates Ready" else "Workshop",

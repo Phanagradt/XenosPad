@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.InputDevice
@@ -101,12 +102,14 @@ import com.example.ui.components.SteamBigPictureLeftMenuOverlay
 import com.example.ui.components.SteamQuickAccessMenuOverlay
 import com.example.ui.components.WhatsNewDialog
 import com.example.ui.components.XboxGuideOverlay
+import com.example.model.FriendshipRelation
 import com.example.model.NotificationType
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.screens.AppThemeMakerScreen
 import com.example.ui.screens.ButtonThemeCreatorScreen
 import com.example.ui.screens.CockpitScreen
 import com.example.ui.screens.CommunityHubScreen
+import com.example.ui.screens.DirectChatScreen
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.GameFilterScreen
 import com.example.ui.screens.LayoutEditorScreen
@@ -137,6 +140,7 @@ object NexusRoutes {
     const val APP_THEME_MAKER = "app_theme_maker"
     const val NOTIFICATIONS = "notifications"
     const val USER_PROFILE = "user_profile/{userId}"
+    const val DIRECT_CHAT = "direct_chat/{friendUid}?friendName={friendName}"
     const val ADMIN_PANEL = "admin_panel"
     const val STEAM_LINK = "steam_link"
 
@@ -145,6 +149,8 @@ object NexusRoutes {
     fun themeCreator(themeId: String? = null): String =
         if (themeId.isNullOrBlank()) "theme_creator" else "theme_creator?themeId=$themeId"
     fun userProfile(userId: String): String = "user_profile/$userId"
+    fun directChat(friendUid: String, friendName: String): String =
+        "direct_chat/${Uri.encode(friendUid)}?friendName=${Uri.encode(friendName)}"
 }
 
 class MainActivity : ComponentActivity() {
@@ -304,6 +310,13 @@ private fun NexusPadAppShell(
     val adminSelectedUser by viewModel.adminSelectedUser.collectAsStateWithLifecycle()
     val adminSelectedUserOwnedIds by viewModel.adminSelectedUserOwnedIds.collectAsStateWithLifecycle()
     val isAdminBusy by viewModel.isAdminBusy.collectAsStateWithLifecycle()
+    val friends by viewModel.friends.collectAsStateWithLifecycle()
+    val incomingFriendRequests by viewModel.incomingFriendRequests.collectAsStateWithLifecycle()
+    val outgoingFriendRequests by viewModel.outgoingFriendRequests.collectAsStateWithLifecycle()
+    val directChatThreads by viewModel.directChatThreads.collectAsStateWithLifecycle()
+    val discoveredPlayers by viewModel.discoveredPlayers.collectAsStateWithLifecycle()
+    val isSearchingPlayers by viewModel.isSearchingPlayers.collectAsStateWithLifecycle()
+    val activeChatMessages by viewModel.activeChatMessages.collectAsStateWithLifecycle()
     val isPrimaryAdmin = cloudUser?.isPrimaryAdmin() == true
     val hasUpdateBadge = updateState is UpdateUiState.UpdateAvailable || updateState is UpdateUiState.ReadyToInstall
 
@@ -481,6 +494,7 @@ private fun NexusPadAppShell(
         currentRoute?.startsWith("workshop/") == true ||
         currentRoute?.startsWith("theme_creator") == true ||
         currentRoute?.startsWith("user_profile/") == true ||
+        currentRoute?.startsWith("direct_chat/") == true ||
         currentRoute == NexusRoutes.ADMIN_PANEL ||
         currentRoute == NexusRoutes.STEAM_LINK ||
         currentRoute == NexusRoutes.APP_THEME_MAKER ||
@@ -575,7 +589,9 @@ private fun NexusPadAppShell(
                             viewModel.setNintendoSwitchDarkMode(!settings.nintendoSwitchDarkMode)
                         },
                         unreadNotificationCount = unreadNotificationsCount,
-                        onOpenNotifications = { navController.navigate(NexusRoutes.NOTIFICATIONS) }
+                        onOpenNotifications = { navController.navigate(NexusRoutes.NOTIFICATIONS) },
+                        pendingFriendRequestsCount = incomingFriendRequests.size,
+                        onOpenFriends = { navController.navigate(NexusRoutes.workshop(4)) }
                     )
                 }
             },
@@ -682,6 +698,8 @@ private fun NexusPadAppShell(
                         onOpenProfile = { navController.navigate(NexusRoutes.workshop(3)) },
                         onOpenAdminPanel = { navController.navigate(NexusRoutes.ADMIN_PANEL) },
                         onExitEpicTheme = { viewModel.setPlatformTheme(AppPlatformTheme.XENOS_DEFAULT) },
+                        pendingFriendRequestsCount = incomingFriendRequests.size,
+                        onOpenFriends = { navController.navigate(NexusRoutes.workshop(4)) },
                         modifier = Modifier
                             .width(216.dp)
                             .border(1.dp, EpicBorderColor)
@@ -912,7 +930,10 @@ private fun NexusPadAppShell(
                                     viewModel.downloadWorkshopLayout(item, activateImmediately = true)
                                 },
                                 onToggleLikeWorkshopLayout = viewModel::toggleLikeWorkshopLayout,
-                                onDeleteWorkshopLayout = viewModel::deleteWorkshopLayout
+                                onDeleteWorkshopLayout = viewModel::deleteWorkshopLayout,
+                                onOpenAuthorProfile = { uid ->
+                                    navController.navigate(NexusRoutes.userProfile(uid))
+                                }
                             )
                         }
 
@@ -1230,7 +1251,20 @@ private fun NexusPadAppShell(
                                 myFollowingUids = myFollowingUids,
                                 onToggleFollowCreator = viewModel::toggleFollowCreator,
                                 unreadNotificationCount = unreadNotificationsCount,
-                                onOpenNotifications = { navController.navigate(NexusRoutes.NOTIFICATIONS) }
+                                onOpenNotifications = { navController.navigate(NexusRoutes.NOTIFICATIONS) },
+                                friends = friends,
+                                incomingFriendRequests = incomingFriendRequests,
+                                outgoingFriendRequests = outgoingFriendRequests,
+                                directChatThreads = directChatThreads,
+                                discoveredPlayers = discoveredPlayers,
+                                isSearchingPlayers = isSearchingPlayers,
+                                onSearchPlayers = viewModel::searchCommunityPlayers,
+                                onOpenDirectChat = { friendUid, friendName ->
+                                    navController.navigate(NexusRoutes.directChat(friendUid, friendName))
+                                },
+                                onAcceptFriendRequest = viewModel::acceptFriendRequest,
+                                onDeclineFriendRequest = viewModel::declineFriendRequest,
+                                onCancelFriendRequest = viewModel::cancelFriendRequest
                             )
                         }
 
@@ -1284,6 +1318,18 @@ private fun NexusPadAppShell(
                             arguments = listOf(navArgument("userId") { type = NavType.StringType })
                         ) { backStackEntry ->
                             val uid = backStackEntry.arguments?.getString("userId").orEmpty()
+                            val isAlreadyFriend = friends.any { it.friendUid == uid }
+                            val incomingReq = incomingFriendRequests.firstOrNull { it.fromUid == uid }
+                            val outgoingReq = outgoingFriendRequests.firstOrNull { it.toUid == uid }
+                            val friendRelation = when {
+                                isAlreadyFriend -> FriendshipRelation.FRIENDS
+                                incomingReq != null -> FriendshipRelation.INCOMING_PENDING
+                                outgoingReq != null -> FriendshipRelation.OUTGOING_PENDING
+                                else -> FriendshipRelation.NONE
+                            }
+                            val targetDisplayName = viewedPublicProfile?.username?.takeIf { it.isNotBlank() }
+                                ?: friends.firstOrNull { it.friendUid == uid }?.friendName
+                                ?: "Player"
                             UserProfileScreen(
                                 userId = uid,
                                 currentUserUid = cloudUser?.uid,
@@ -1318,9 +1364,62 @@ private fun NexusPadAppShell(
                                 onToggleFollow = {
                                     viewModel.toggleFollowCreator(
                                         creatorUid = uid,
-                                        creatorName = viewedPublicProfile?.username ?: "Creator"
+                                        creatorName = targetDisplayName
                                     )
+                                },
+                                friendshipRelation = friendRelation,
+                                incomingRequestForUser = incomingReq,
+                                outgoingRequestIdForUser = outgoingReq?.id,
+                                onSendFriendRequest = {
+                                    viewModel.sendFriendRequest(
+                                        targetUid = uid,
+                                        targetName = targetDisplayName,
+                                        targetAvatarBase64 = viewedPublicProfile?.avatarBase64
+                                    )
+                                },
+                                onAcceptFriendRequest = viewModel::acceptFriendRequest,
+                                onDeclineFriendRequest = viewModel::declineFriendRequest,
+                                onCancelFriendRequest = viewModel::cancelFriendRequest,
+                                onRemoveFriend = {
+                                    viewModel.removeFriend(uid, targetDisplayName)
+                                },
+                                onOpenDirectChat = {
+                                    navController.navigate(NexusRoutes.directChat(uid, targetDisplayName))
                                 }
+                            )
+                        }
+
+                        composable(
+                            route = NexusRoutes.DIRECT_CHAT,
+                            arguments = listOf(
+                                navArgument("friendUid") { type = NavType.StringType },
+                                navArgument("friendName") {
+                                    type = NavType.StringType
+                                    defaultValue = "Friend"
+                                }
+                            )
+                        ) { backStackEntry ->
+                            val friendUid = backStackEntry.arguments?.getString("friendUid").orEmpty()
+                            val passedName = backStackEntry.arguments?.getString("friendName").orEmpty()
+                            val matchedFriend = friends.firstOrNull { it.friendUid == friendUid }
+                            val displayName = matchedFriend?.friendName?.takeIf { it.isNotBlank() }
+                                ?: passedName.ifBlank { "Friend" }
+                            val avatarB64 = matchedFriend?.friendAvatarBase64
+                                ?: viewedPublicProfile?.takeIf { it.uid == friendUid }?.avatarBase64
+                            DirectChatScreen(
+                                friendUid = friendUid,
+                                friendName = displayName,
+                                friendAvatarBase64 = avatarB64,
+                                myUid = cloudUser?.uid,
+                                messages = activeChatMessages,
+                                isFriend = matchedFriend != null,
+                                onStartObserving = viewModel::startObservingDirectChat,
+                                onStopObserving = viewModel::stopObservingDirectChat,
+                                onSendMessage = { text -> viewModel.sendDirectMessage(friendUid, text) },
+                                onOpenFriendProfile = { uid ->
+                                    navController.navigate(NexusRoutes.userProfile(uid))
+                                },
+                                onBack = { navController.popBackStack() }
                             )
                         }
 

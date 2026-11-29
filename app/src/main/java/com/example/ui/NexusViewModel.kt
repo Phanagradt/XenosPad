@@ -11,6 +11,7 @@ import com.example.cloud.CloudAuthResult
 import com.example.cloud.CloudLayoutSyncRepository
 import com.example.cloud.CloudUserInfo
 import com.example.cloud.CommunityWorkshopRepository
+import com.example.cloud.FriendsChatRepository
 import com.example.cloud.GoogleAuthManager
 import com.example.cloud.LayoutWorkshopRepository
 import com.example.cloud.SharedLayoutCodeResult
@@ -53,8 +54,14 @@ import com.example.model.CrosshairSettings
 import com.example.model.CrosshairStyle
 import com.example.model.CustomAppThemeConfig
 import com.example.model.CustomAssetStorage
+import com.example.model.DirectChatMessage
+import com.example.model.DirectChatThread
 import com.example.model.FloatingBubbleConfig
 import com.example.model.FloatingBubbleStyle
+import com.example.model.FriendRequestItem
+import com.example.model.FriendRequestStatus
+import com.example.model.FriendSummary
+import com.example.model.FriendsChatHelpers
 import com.example.model.GameFilterState
 import com.example.model.GameFilterStyle
 import com.example.model.GameGenre
@@ -164,6 +171,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     private val communityRepo by lazy { CommunityWorkshopRepository(application) }
     private val layoutWorkshopRepo by lazy { LayoutWorkshopRepository(application) }
     private val socialAndAppThemeRepo by lazy { SocialAndAppThemeRepository(application) }
+    private val friendsChatRepo by lazy { FriendsChatRepository(application) }
     private val firebaseAuth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
 
     val profiles: StateFlow<List<ControllerProfile>> = profileRepo.profiles
@@ -326,10 +334,35 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     private val _isAdminBusy = MutableStateFlow(false)
     val isAdminBusy: StateFlow<Boolean> = _isAdminBusy.asStateFlow()
 
+    // Friends System & Real-time In-App Direct Chat state
+    private val _friends = MutableStateFlow<List<FriendSummary>>(emptyList())
+    val friends: StateFlow<List<FriendSummary>> = _friends.asStateFlow()
+
+    private val _incomingFriendRequests = MutableStateFlow<List<FriendRequestItem>>(emptyList())
+    val incomingFriendRequests: StateFlow<List<FriendRequestItem>> = _incomingFriendRequests.asStateFlow()
+
+    private val _outgoingFriendRequests = MutableStateFlow<List<FriendRequestItem>>(emptyList())
+    val outgoingFriendRequests: StateFlow<List<FriendRequestItem>> = _outgoingFriendRequests.asStateFlow()
+
+    private val _directChatThreads = MutableStateFlow<List<DirectChatThread>>(emptyList())
+    val directChatThreads: StateFlow<List<DirectChatThread>> = _directChatThreads.asStateFlow()
+
+    private val _discoveredPlayers = MutableStateFlow<List<CommunityUserProfile>>(emptyList())
+    val discoveredPlayers: StateFlow<List<CommunityUserProfile>> = _discoveredPlayers.asStateFlow()
+
+    private val _isSearchingPlayers = MutableStateFlow(false)
+    val isSearchingPlayers: StateFlow<Boolean> = _isSearchingPlayers.asStateFlow()
+
+    private val _activeChatMessages = MutableStateFlow<List<DirectChatMessage>>(emptyList())
+    val activeChatMessages: StateFlow<List<DirectChatMessage>> = _activeChatMessages.asStateFlow()
+
     private var updateJob: Job? = null
     private var cloudSyncJob: Job? = null
     private var appearancePushJob: Job? = null
     private var shareCodeJob: Job? = null
+    private var friendsObserverJobs: List<Job> = emptyList()
+    private var activeChatJob: Job? = null
+    private var friendsObservedUid: String? = null
     private var lastSyncedUid: String? = null
     private var didAutoCheckUpdates = false
     private var didAttemptSilentSignIn = false
@@ -339,6 +372,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         if (fbUser != null) {
             val info = CloudUserInfo.fromFirebaseUser(fbUser)
             _cloudUser.value = info
+            ensureFriendsChatObserversStarted(info.uid)
             if (lastSyncedUid != info.uid) {
                 lastSyncedUid = info.uid
                 syncLayoutsWithCloud(user = info, forceCloudWins = false, showToast = false)
@@ -351,6 +385,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             cloudSyncJob?.cancel()
             cloudSyncJob = null
             lastSyncedUid = null
+            stopFriendsChatObservers(clearState = true)
             _cloudUser.value = null
             _myPublicProfile.value = null
             _myProfileClips.value = emptyList()
@@ -409,6 +444,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         firebaseAuth?.removeAuthStateListener(authStateListener)
+        stopFriendsChatObservers(clearState = false)
         cloudSyncJob?.cancel()
         appearancePushJob?.cancel()
         shareCodeJob?.cancel()
@@ -458,6 +494,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         cloudSyncJob?.cancel()
         cloudSyncJob = null
         lastSyncedUid = null
+        stopFriendsChatObservers(clearState = true)
         viewModelScope.launch {
             GoogleAuthManager.signOut(getApplication())
             _cloudUser.value = null
@@ -2867,6 +2904,178 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure { err ->
                     _snackbarMessage.value = err.localizedMessage ?: "Failed to remove App Theme"
                 }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Friends System, Player Discovery & Real-Time In-App Direct Chat
+    // -------------------------------------------------------------------------
+
+    private fun ensureFriendsChatObserversStarted(uid: String) {
+        if (friendsObservedUid == uid && friendsObserverJobs.any { it.isActive }) return
+        stopFriendsChatObservers(clearState = false)
+        friendsObservedUid = uid
+
+        val friendsJob = viewModelScope.launch {
+            friendsChatRepo.observeFriendships(uid).collect { list ->
+                _friends.value = list
+            }
+        }
+        val requestsJob = viewModelScope.launch {
+            friendsChatRepo.observeFriendRequests(uid).collect { all ->
+                _incomingFriendRequests.value = all.filter {
+                    it.toUid == uid && it.status == FriendRequestStatus.PENDING
+                }
+                _outgoingFriendRequests.value = all.filter {
+                    it.fromUid == uid && it.status == FriendRequestStatus.PENDING
+                }
+            }
+        }
+        val threadsJob = viewModelScope.launch {
+            friendsChatRepo.observeChatThreads(uid).collect { threads ->
+                _directChatThreads.value = threads
+            }
+        }
+        friendsObserverJobs = listOf(friendsJob, requestsJob, threadsJob)
+    }
+
+    private fun stopFriendsChatObservers(clearState: Boolean) {
+        friendsObserverJobs.forEach { it.cancel() }
+        friendsObserverJobs = emptyList()
+        activeChatJob?.cancel()
+        activeChatJob = null
+        friendsObservedUid = null
+        if (clearState) {
+            _friends.value = emptyList()
+            _incomingFriendRequests.value = emptyList()
+            _outgoingFriendRequests.value = emptyList()
+            _directChatThreads.value = emptyList()
+            _discoveredPlayers.value = emptyList()
+            _activeChatMessages.value = emptyList()
+        }
+    }
+
+    fun searchCommunityPlayers(query: String) {
+        if (_cloudUser.value == null) return
+        viewModelScope.launch {
+            _isSearchingPlayers.value = true
+            friendsChatRepo.searchPublicProfiles(query)
+                .onSuccess { _discoveredPlayers.value = it }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not search players"
+                }
+            _isSearchingPlayers.value = false
+        }
+    }
+
+    fun sendFriendRequest(targetUid: String, targetName: String, targetAvatarBase64: String?) {
+        val user = _cloudUser.value
+        if (user == null) {
+            _snackbarMessage.value = "Sign in with Google to add friends"
+            return
+        }
+        if (targetUid.isBlank() || targetUid == user.uid) return
+        viewModelScope.launch {
+            val author = requireAuthorProfile()
+            val myName = author?.username?.ifBlank { user.displayName } ?: user.displayName
+            friendsChatRepo.sendFriendRequest(
+                myName = myName,
+                myAvatarBase64 = author?.avatarBase64,
+                targetUid = targetUid,
+                targetName = targetName,
+                targetAvatarBase64 = targetAvatarBase64
+            ).onSuccess {
+                _snackbarMessage.value = "Friend request sent to $targetName!"
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Could not send friend request"
+            }
+        }
+    }
+
+    fun acceptFriendRequest(request: FriendRequestItem) {
+        val user = _cloudUser.value ?: return
+        viewModelScope.launch {
+            val author = requireAuthorProfile()
+            val myName = author?.username?.ifBlank { user.displayName } ?: user.displayName
+            friendsChatRepo.acceptFriendRequest(
+                request = request,
+                myName = myName,
+                myAvatarBase64 = author?.avatarBase64
+            ).onSuccess {
+                _snackbarMessage.value = "You and ${request.fromName} are now friends!"
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Could not accept friend request"
+            }
+        }
+    }
+
+    fun declineFriendRequest(requestId: String) {
+        viewModelScope.launch {
+            friendsChatRepo.declineFriendRequest(requestId)
+                .onSuccess { _snackbarMessage.value = "Friend request declined" }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not decline request"
+                }
+        }
+    }
+
+    fun cancelFriendRequest(requestId: String) {
+        viewModelScope.launch {
+            friendsChatRepo.cancelFriendRequest(requestId)
+                .onSuccess { _snackbarMessage.value = "Friend request cancelled" }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not cancel request"
+                }
+        }
+    }
+
+    fun removeFriend(friendUid: String, friendName: String) {
+        viewModelScope.launch {
+            friendsChatRepo.removeFriend(friendUid)
+                .onSuccess { _snackbarMessage.value = "Removed $friendName from friends" }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not remove friend"
+                }
+        }
+    }
+
+    fun startObservingDirectChat(friendUid: String) {
+        val myUid = _cloudUser.value?.uid ?: return
+        activeChatJob?.cancel()
+        _activeChatMessages.value = emptyList()
+        val chatId = FriendsChatHelpers.canonicalPairId(myUid, friendUid)
+        activeChatJob = viewModelScope.launch {
+            friendsChatRepo.observeChatMessages(chatId = chatId, myUid = myUid).collect { msgs ->
+                _activeChatMessages.value = msgs
+            }
+        }
+    }
+
+    fun stopObservingDirectChat() {
+        activeChatJob?.cancel()
+        activeChatJob = null
+        _activeChatMessages.value = emptyList()
+    }
+
+    fun sendDirectMessage(friendUid: String, text: String) {
+        val user = _cloudUser.value
+        if (user == null) {
+            _snackbarMessage.value = "Sign in with Google to chat with friends"
+            return
+        }
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val author = requireAuthorProfile()
+            val myName = author?.username?.ifBlank { user.displayName } ?: user.displayName
+            friendsChatRepo.sendDirectMessage(
+                friendUid = friendUid,
+                myName = myName,
+                myAvatarBase64 = author?.avatarBase64,
+                rawText = clean
+            ).onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Could not send message"
+            }
         }
     }
 }
