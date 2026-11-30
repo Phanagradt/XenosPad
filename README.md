@@ -1,4 +1,4 @@
-# NexusPad
+# XenosPad
 
 Customizable virtual controller and keyboard overlay mapper for **GeForce NOW** cloud gaming on Android.
 
