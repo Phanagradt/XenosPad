@@ -10,6 +10,7 @@ data class ProfileEntity(
     val gameTitle: String,
     val genre: String,
     val controlsJson: String,
+    val layersJson: String = "",
     val globalOpacity: Float,
     val gridSnap: Boolean,
     val isActive: Boolean,

@@ -124,6 +124,7 @@ fun PinnedGamesHubCard(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     var editingGame by remember { mutableStateOf<PinnedGame?>(null) }
+    var deletingGame by remember { mutableStateOf<PinnedGame?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
     Card(
@@ -273,9 +274,22 @@ fun PinnedGamesHubCard(
                 editingGame = null
             },
             onDelete = {
-                onDeletePinnedGame(target.id)
-                editingGame = null
+                deletingGame = target
             }
+        )
+    }
+
+    deletingGame?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Remove Pinned Game?",
+            message = "Unpin \"${target.title}\" from your launcher?",
+            confirmLabel = "Remove",
+            onConfirm = {
+                onDeletePinnedGame(target.id)
+                if (editingGame?.id == target.id) editingGame = null
+                deletingGame = null
+            },
+            onDismiss = { deletingGame = null }
         )
     }
 }

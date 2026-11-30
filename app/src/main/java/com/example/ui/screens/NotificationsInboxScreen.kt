@@ -43,6 +43,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +61,7 @@ import com.example.model.CreatorNotification
 import com.example.model.NotificationType
 import com.example.ui.components.FramedCommunityAvatar
 import com.example.ui.theme.GeForceLime
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.theme.TacticalCyan
 
 private fun notificationIcon(type: NotificationType): ImageVector = when (type) {
@@ -100,6 +105,7 @@ fun NotificationsInboxScreen(
     onOpenWorkshopTarget: (NotificationType) -> Unit
 ) {
     val unreadCount = notifications.count { !it.read }
+    var deletingNotification by remember { mutableStateOf<CreatorNotification?>(null) }
 
     Scaffold(
         topBar = {
@@ -352,7 +358,7 @@ fun NotificationsInboxScreen(
                             }
 
                             IconButton(
-                                onClick = { onDeleteNotification(notif.id) },
+                                onClick = { deletingNotification = notif },
                                 modifier = Modifier
                                     .size(36.dp)
                                     .testTag("notification_delete_${notif.id}")
@@ -369,5 +375,17 @@ fun NotificationsInboxScreen(
                 }
             }
         }
+    }
+
+    deletingNotification?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete Notification?",
+            message = "Remove \"${target.title.ifBlank { target.type.badgeLabel }}\" from your inbox?",
+            onConfirm = {
+                onDeleteNotification(target.id)
+                deletingNotification = null
+            },
+            onDismiss = { deletingNotification = null }
+        )
     }
 }

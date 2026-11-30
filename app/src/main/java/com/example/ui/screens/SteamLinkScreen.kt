@@ -97,6 +97,7 @@ import com.example.model.PcStreamClient
 import com.example.model.SavedPcHost
 import com.example.pclink.PcLinkDiscoveryEngine
 import com.example.ui.SystemReadiness
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MacroCoral
 import com.example.ui.theme.TurboAmber
@@ -145,6 +146,7 @@ fun SteamLinkScreen(
     val pingStatuses = remember { mutableStateMapOf<String, PcHostPingStatus>() }
 
     var editingHost by remember { mutableStateOf<SavedPcHost?>(null) }
+    var deletingHost by remember { mutableStateOf<SavedPcHost?>(null) }
     var showAddEditDialog by remember { mutableStateOf(false) }
 
     fun refreshLocalIpAndPings() {
@@ -436,7 +438,7 @@ fun SteamLinkScreen(
                                 editingHost = host
                                 showAddEditDialog = true
                             },
-                            onDelete = { onDeleteHost(host.id) }
+                            onDelete = { deletingHost = host }
                         )
                     }
                 }
@@ -556,6 +558,18 @@ fun SteamLinkScreen(
                 showAddEditDialog = false
                 editingHost = null
             }
+        )
+    }
+
+    deletingHost?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete Saved PC?",
+            message = "Remove \"${target.name}\" (${target.hostAddress}) from your saved PC hosts?",
+            onConfirm = {
+                onDeleteHost(target.id)
+                deletingHost = null
+            },
+            onDismiss = { deletingHost = null }
         )
     }
 }

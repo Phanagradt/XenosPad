@@ -2520,5 +2520,179 @@ class ExampleUnitTest {
 
         InputBridge.releaseAll()
     }
+
+    @Test
+    fun `profile repository persists custom layer names defaultVisible editorHidden and locks`() {
+        val store = linkedMapOf<String, com.example.data.ProfileEntity>()
+        val fakeDao = object : com.example.data.ProfileDao {
+            override fun observeAllProfiles(): kotlinx.coroutines.flow.Flow<List<com.example.data.ProfileEntity>> =
+                kotlinx.coroutines.flow.flowOf(store.values.toList())
+            override fun observeActiveProfile(): kotlinx.coroutines.flow.Flow<com.example.data.ProfileEntity?> =
+                kotlinx.coroutines.flow.flowOf(store.values.firstOrNull { it.isActive })
+            override suspend fun getProfileById(id: String): com.example.data.ProfileEntity? = store[id]
+            override suspend fun countProfiles(): Int = store.size
+            override suspend fun insertProfile(profile: com.example.data.ProfileEntity) {
+                store[profile.id] = profile
+            }
+            override suspend fun insertAll(profiles: List<com.example.data.ProfileEntity>) {
+                profiles.forEach { store[it.id] = it }
+            }
+            override suspend fun clearActiveFlags() {
+                store.keys.forEach { k -> store[k] = store[k]!!.copy(isActive = false) }
+            }
+            override suspend fun markActive(id: String, timestamp: Long) {
+                store[id]?.let { store[id] = it.copy(isActive = true, updatedAt = timestamp) }
+            }
+            override suspend fun deleteProfile(id: String) {
+                store.remove(id)
+            }
+        }
+
+        val repo = ProfileRepository(fakeDao)
+        val mainLayer = com.example.model.LayoutLayer(
+            id = com.example.model.LAYER_ID_MAIN,
+            name = "Survivor HUD",
+            zOrder = 0,
+            defaultVisible = true,
+            isLocked = false,
+            editorHidden = false
+        )
+        val hiddenLayer = com.example.model.LayoutLayer(
+            id = "layer_killer_power",
+            name = "Killer Power",
+            zOrder = 1,
+            defaultVisible = false,
+            isLocked = true,
+            editorHidden = true
+        )
+        val original = ControllerProfile(
+            id = "prof_dbd_layers",
+            name = "DBD Custom",
+            gameTitle = "Dead by Daylight",
+            genre = GameGenre.ACTION_RPG,
+            controls = listOf(
+                LayoutStudioHelper.createControlFromBinding(
+                    binding = CommandCatalog.findById("key_space"),
+                    targetLayerId = mainLayer.id
+                ),
+                LayoutStudioHelper.createControlFromBinding(
+                    binding = CommandCatalog.findById("key_e"),
+                    targetLayerId = hiddenLayer.id
+                )
+            ),
+            layers = listOf(mainLayer, hiddenLayer),
+            isActive = true
+        )
+
+        kotlinx.coroutines.runBlocking {
+            repo.saveProfile(original)
+            val reloaded = repo.getProfile("prof_dbd_layers")
+            assertNotNull(reloaded)
+            val layers = reloaded!!.resolvedLayers()
+            val reloadedMain = layers.firstOrNull { it.id == com.example.model.LAYER_ID_MAIN }
+            val reloadedHidden = layers.firstOrNull { it.id == "layer_killer_power" }
+            assertNotNull(reloadedMain)
+            assertNotNull(reloadedHidden)
+            assertEquals("Survivor HUD", reloadedMain!!.name)
+            assertEquals("Killer Power", reloadedHidden!!.name)
+            assertFalse("Start visibility OFF must persist", reloadedHidden.defaultVisible)
+            assertTrue("Studio hidden state must persist", reloadedHidden.editorHidden)
+            assertTrue("Locked state must persist", reloadedHidden.isLocked)
+        }
+    }
+
+    @Test
+    fun `keyboard 360 analog stick achieves accurate multi-direction steering with pure keyboard events only`() {
+        val binding = CommandCatalog.findById("analog_wasd_360")
+        assertEquals(AxisPair.WASD_ANALOG, binding.axisPair)
+        assertEquals(com.example.model.BindingDomain.KEYBOARD, binding.domain)
+        assertEquals(ControlType.ANALOG_STICK, LayoutStudioHelper.controlTypeForBinding(binding))
+
+        // Verify continuous angular accuracy across >8 directions (including 15, 22.5, 30, 67.5, 112.5, 202.5 deg)
+        val testAnglesDeg = listOf(0.0, 15.0, 22.5, 30.0, 45.0, 67.5, 90.0, 112.5, 202.5, 337.5)
+        val invSqrt2 = 1.0 / kotlin.math.sqrt(2.0)
+
+        testAnglesDeg.forEach { targetDeg ->
+            val rad = Math.toRadians(targetDeg)
+            val rawX = kotlin.math.sin(rad).toFloat()
+            val rawY = (-kotlin.math.cos(rad)).toFloat()
+            val duty = com.example.input.KeyboardAnalogModulator.computeDuty(
+                rawX = rawX,
+                rawY = rawY,
+                deadzone = 0.12f,
+                sensitivity = 1.0f,
+                active = true
+            )
+            val stepper = com.example.input.KeyboardAnalogModulator.Stepper()
+            var avgVx = 0.0
+            var avgVy = 0.0
+            val ticks = 200
+            repeat(ticks) {
+                val keys = stepper.step(duty)
+                val ix = (if (KeyEvent.KEYCODE_D in keys) 1.0 else 0.0) - (if (KeyEvent.KEYCODE_A in keys) 1.0 else 0.0)
+                val iy = (if (KeyEvent.KEYCODE_W in keys) 1.0 else 0.0) - (if (KeyEvent.KEYCODE_S in keys) 1.0 else 0.0)
+                if (ix != 0.0 && iy != 0.0) {
+                    avgVx += ix * invSqrt2
+                    avgVy += iy * invSqrt2
+                } else {
+                    avgVx += ix
+                    avgVy += iy
+                }
+            }
+            val actualDeg = ((Math.toDegrees(kotlin.math.atan2(avgVx, avgVy)) + 360.0) % 360.0)
+            val rawDiff = kotlin.math.abs(actualDeg - targetDeg)
+            val angularError = kotlin.math.min(rawDiff, 360.0 - rawDiff)
+            assertTrue(
+                "Expected steering angle $targetDeg° within 2.5°, got $actualDeg° (error=$angularError°)",
+                angularError <= 2.5
+            )
+        }
+
+        // Verify InputBridge dispatches ONLY pure keyboard keys (ZERO gamepad/analog stick events)
+        var analogCalls = 0
+        var gamepadCalls = 0
+        val keyboardKeysSeen = mutableListOf<Pair<Int, Boolean>>()
+        val fakeSink = object : InputBridge.WebInputSink {
+            override fun onGamepadButton(androidKeyCode: Int, isDown: Boolean) { gamepadCalls++ }
+            override fun onKeyboardKey(androidKeyCode: Int, metaState: Int, isDown: Boolean) {
+                keyboardKeysSeen += androidKeyCode to isDown
+            }
+            override fun onMouseButton(button: Int, isDown: Boolean) {}
+            override fun onMouseScroll(scrollUp: Boolean) {}
+            override fun onMouseMove(dxPx: Float, dyPx: Float) {}
+            override fun onAnalogStick(isLeft: Boolean, x: Float, y: Float) { analogCalls++ }
+        }
+        InputBridge.attachWebInputSink(fakeSink)
+        try {
+            InputBridge.updateAnalogStick(
+                axisPair = AxisPair.WASD_ANALOG,
+                sourceLabel = "WASD 360°",
+                rawX = 0.383f, // 22.5 degrees right of forward
+                rawY = -0.924f,
+                deadzone = 0.12f,
+                sensitivity = 1.0f,
+                active = true
+            )
+            Thread.sleep(90L)
+            InputBridge.updateAnalogStick(
+                axisPair = AxisPair.WASD_ANALOG,
+                sourceLabel = "WASD 360°",
+                rawX = 0f,
+                rawY = 0f,
+                deadzone = 0.12f,
+                sensitivity = 1.0f,
+                active = false
+            )
+            assertEquals("Must NEVER emit gamepad analog stick events", 0, analogCalls)
+            assertEquals("Must NEVER emit gamepad button events", 0, gamepadCalls)
+            assertTrue("Must emit Keyboard W key down", keyboardKeysSeen.any { it.first == KeyEvent.KEYCODE_W && it.second })
+            assertTrue("Must emit Keyboard D key down for 22.5° angle", keyboardKeysSeen.any { it.first == KeyEvent.KEYCODE_D && it.second })
+            assertTrue("Must release W key on center", keyboardKeysSeen.last { it.first == KeyEvent.KEYCODE_W }.second.not())
+        } finally {
+            InputBridge.attachWebInputSink(null)
+            InputBridge.releaseAll()
+        }
+    }
 }
+
 

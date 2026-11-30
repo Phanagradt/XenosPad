@@ -140,12 +140,14 @@ import com.example.model.LayoutLayer
 import com.example.model.LocalNexusStrings
 import com.example.model.PhysicalControllerConfig
 import com.example.model.StickerPreset
+import com.example.model.VirtualControl
 import com.example.model.WebRtcStreamStats
 import com.example.model.WebStreamQualityConfig
 import com.example.service.GfnQueueKeeperService
 import com.example.service.PerformanceMonitor
 import com.example.service.ScreenCaptureService
 import com.example.ui.components.CommandPickerSheetContent
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ControlInspectorSheetContent
 import com.example.ui.components.CrosshairOverlayCanvas
 import com.example.ui.components.EditProfileMetaDialog
@@ -1607,6 +1609,7 @@ private fun WebPlayerScreenContent(
     var showLiveMetaDialog by remember { mutableStateOf(false) }
     var liveEditActiveLayerId by remember { mutableStateOf(LAYER_ID_MAIN) }
     var liveEditHiddenLayerIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingDeleteLiveControl by remember { mutableStateOf<VirtualControl?>(null) }
     var bubbleOffsetX by remember { mutableFloatStateOf(24f) }
     var bubbleOffsetY by remember { mutableFloatStateOf(16f) }
     val visibleLayerIds by InputBridge.visibleLayerIds.collectAsState()
@@ -2154,12 +2157,7 @@ private fun WebPlayerScreenContent(
                         }
 
                         IconButton(
-                            onClick = {
-                                val targetId = selectedCtrl.id
-                                mutateLiveDraft(nextSelectedId = null) { current ->
-                                    current.copy(controls = current.controls.filterNot { it.id == targetId })
-                                }
-                            },
+                            onClick = { pendingDeleteLiveControl = selectedCtrl },
                             modifier = Modifier
                                 .size(36.dp)
                                 .testTag("live_edit_delete_button")
@@ -2281,7 +2279,16 @@ private fun WebPlayerScreenContent(
                         InputBridge.releaseAll()
                         liveEditDraft = activeProfile
                         liveEditUndoStack = emptyList()
-                        selectedEditControlId = activeProfile.controls.firstOrNull()?.id
+                        val resolvedLayers = activeProfile.resolvedLayers()
+                        val initialHidden = resolvedLayers.filter { it.editorHidden }.map { it.id }.toSet()
+                        liveEditHiddenLayerIds = initialHidden
+                        liveEditActiveLayerId = resolvedLayers
+                            .firstOrNull { !it.isBackgroundTouchpadLayer && it.id !in initialHidden }?.id
+                            ?: resolvedLayers.firstOrNull { !it.isBackgroundTouchpadLayer }?.id
+                            ?: LAYER_ID_MAIN
+                        selectedEditControlId = activeProfile.controls.firstOrNull {
+                            activeProfile.effectiveLayerIdFor(it) !in initialHidden
+                        }?.id
                         snapToGrid = activeProfile.gridSnap
                         gridDivisions = settings.gridDivisions.coerceIn(4, 32)
                         hideLiveStudioTools = false
@@ -2507,10 +2514,19 @@ private fun WebPlayerScreenContent(
                     editorHiddenLayerIds = liveEditHiddenLayerIds,
                     onSelectActiveLayer = { liveEditActiveLayerId = it },
                     onToggleEditorVisibility = { layerId ->
-                        liveEditHiddenLayerIds = if (layerId in liveEditHiddenLayerIds) {
+                        val nextHidden = if (layerId in liveEditHiddenLayerIds) {
                             liveEditHiddenLayerIds - layerId
                         } else {
                             liveEditHiddenLayerIds + layerId
+                        }
+                        val nowHidden = layerId in nextHidden
+                        liveEditHiddenLayerIds = nextHidden
+                        mutateLiveDraft { current ->
+                            current.copy(
+                                layers = current.resolvedLayers().map { l ->
+                                    if (l.id == layerId) l.copy(editorHidden = nowHidden) else l
+                                }
+                            )
                         }
                     },
                     onToggleDefaultVisible = { layerId ->
@@ -2604,6 +2620,22 @@ private fun WebPlayerScreenContent(
                     onClose = { showLiveLayersSheet = false }
                 )
             }
+        }
+
+        pendingDeleteLiveControl?.let { target ->
+            val displayLabel = target.label.takeIf { it.isNotBlank() }
+                ?: target.binding.commandTitle.ifBlank { target.controlType.displayName }
+            ConfirmDeleteDialog(
+                title = "Delete Control?",
+                message = "Remove \"$displayLabel\" from this layout?",
+                onConfirm = {
+                    mutateLiveDraft(nextSelectedId = null) { current ->
+                        current.copy(controls = current.controls.filterNot { it.id == target.id })
+                    }
+                    pendingDeleteLiveControl = null
+                },
+                onDismiss = { pendingDeleteLiveControl = null }
+            )
         }
 
         if (showLiveRebindSheet && activeSelectedControl != null) {

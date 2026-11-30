@@ -39,6 +39,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -198,6 +202,7 @@ fun LiveOverlayEditToolbar(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalNexusStrings.current
+    var showDeleteConfirm by remember(selectedControl?.id) { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = Color(0xFF0C121B).copy(alpha = 0.96f),
@@ -341,7 +346,7 @@ fun LiveOverlayEditToolbar(
                             label = "Del",
                             containerColor = MacroCoral.copy(alpha = 0.18f),
                             contentColor = MacroCoral,
-                            onClick = onDeleteControl,
+                            onClick = { showDeleteConfirm = true },
                             testTag = "live_edit_delete"
                         )
                     }
@@ -364,6 +369,20 @@ fun LiveOverlayEditToolbar(
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm && selectedControl != null && onDeleteControl != null) {
+        val displayLabel = selectedControl.label.takeIf { it.isNotBlank() }
+            ?: selectedControl.binding.commandTitle.ifBlank { selectedControl.controlType.displayName }
+        ConfirmDeleteDialog(
+            title = "Delete Control?",
+            message = "Remove \"$displayLabel\" from this layout?",
+            onConfirm = {
+                showDeleteConfirm = false
+                onDeleteControl()
+            },
+            onDismiss = { showDeleteConfirm = false }
+        )
     }
 }
 

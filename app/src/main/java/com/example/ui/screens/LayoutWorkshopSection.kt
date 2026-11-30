@@ -64,6 +64,7 @@ import com.example.cloud.WorkshopLayoutItem
 import com.example.model.BindingDomain
 import com.example.model.ControllerProfile
 import com.example.model.GameGenre
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.PlatformFeatureCard
 import com.example.ui.components.WorkshopLayoutDetailSheet
 import com.example.ui.components.rememberPlatformFeaturePalette
@@ -93,6 +94,7 @@ internal fun LayoutWorkshopTabContent(
     var searchQuery by remember { mutableStateOf("") }
     var selectedGenre by remember { mutableStateOf<GameGenre?>(null) }
     var inspectingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
+    var deletingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
 
     LaunchedEffect(cloudUser?.uid) {
         if (cloudUser != null && workshopLayouts.isEmpty()) {
@@ -304,7 +306,7 @@ internal fun LayoutWorkshopTabContent(
                         },
                         onDownload = { onDownloadLayout(item) },
                         onToggleLike = { onToggleLike(item) },
-                        onDelete = { onDeleteLayout(item.id) }
+                        onDelete = { deletingLayout = item }
                     )
                 }
             }
@@ -323,14 +325,24 @@ internal fun LayoutWorkshopTabContent(
                 inspectingLayout = null
             },
             onToggleLike = { onToggleLike(liveItem) },
-            onDelete = {
-                onDeleteLayout(liveItem.id)
-                inspectingLayout = null
-            },
+            onDelete = { deletingLayout = liveItem },
             onOpenAuthorProfile = { uid ->
                 inspectingLayout = null
                 onOpenAuthorProfile(uid)
             }
+        )
+    }
+
+    deletingLayout?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete Workshop Layout?",
+            message = "Remove \"${target.name}\" from the Layout Workshop? This cannot be undone.",
+            onConfirm = {
+                onDeleteLayout(target.id)
+                if (inspectingLayout?.id == target.id) inspectingLayout = null
+                deletingLayout = null
+            },
+            onDismiss = { deletingLayout = null }
         )
     }
 }

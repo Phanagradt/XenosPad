@@ -106,7 +106,7 @@ object LayoutStudioHelper {
             binding.id == "extra_cancel_aim" -> ControlType.CANCEL_AIM
             binding.id == "extra_layer_toggle" -> ControlType.LAYER_TOGGLE
             else -> when (binding.axisPair) {
-                AxisPair.LEFT_STICK, AxisPair.RIGHT_STICK -> ControlType.ANALOG_STICK
+                AxisPair.LEFT_STICK, AxisPair.RIGHT_STICK, AxisPair.WASD_ANALOG -> ControlType.ANALOG_STICK
                 AxisPair.TOUCHPAD_ARROWS,
                 AxisPair.TOUCHPAD_QE,
                 AxisPair.TOUCHPAD_IJKL,
@@ -204,10 +204,10 @@ object LayoutStudioHelper {
 
     fun rebindControl(control: VirtualControl, binding: InputBinding): VirtualControl {
         val newType = controlTypeForBinding(binding, fallbackType = control.controlType)
-        val newShape = if (newType == ControlType.TOUCHPAD || newType == ControlType.INVISIBLE_TOUCHPAD) {
-            ControlShape.TOUCHPAD_RECT
-        } else {
-            control.shape
+        val newShape = when (newType) {
+            ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD -> ControlShape.TOUCHPAD_RECT
+            ControlType.ANALOG_STICK -> ControlShape.RING
+            else -> control.shape
         }
         val newLayerId = if (newType == ControlType.INVISIBLE_TOUCHPAD) LAYER_ID_BG_TOUCHPAD else control.layerId
         val newLabel = when {
@@ -264,7 +264,9 @@ fun CommandPickerSheetContent(
                 CommandCatalog.comboCommands
         }
         base.filter { cmd ->
-            val matchesDomain = selectedDomain == null || cmd.domain == selectedDomain
+            val matchesDomain = selectedDomain == null ||
+                cmd.domain == selectedDomain ||
+                (selectedDomain == BindingDomain.ANALOG_AXIS && cmd.axisPair == AxisPair.WASD_ANALOG)
             val matchesQuery = query.isBlank() ||
                 cmd.codeLabel.contains(query, ignoreCase = true) ||
                 cmd.commandTitle.contains(query, ignoreCase = true)

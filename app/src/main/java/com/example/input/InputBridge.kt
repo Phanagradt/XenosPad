@@ -126,6 +126,17 @@ object InputBridge {
     }
     private val activeReleaseFireJobs = ConcurrentHashMap<String, Job>()
 
+    private val keyboardAnalogScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val keyboardAnalogLock = Any()
+    @Volatile
+    private var keyboardAnalogDuty = KeyboardAnalogModulator.DutyVector()
+    @Volatile
+    private var keyboardAnalogSourceLabel: String = "WASD 360°"
+    private val keyboardAnalogStepper = KeyboardAnalogModulator.Stepper()
+    private var keyboardAnalogHeldKeys: Set<Int> = emptySet()
+    private var keyboardAnalogJob: Job? = null
+    private var lastKeyboardAnalogTelemetryMs: Long = 0L
+
     data class ActiveAimHold(
         val controlId: String,
         val sourceLabel: String,
@@ -565,6 +576,18 @@ object InputBridge {
         sensitivity: Float,
         active: Boolean
     ) {
+        if (axisPair == AxisPair.WASD_ANALOG) {
+            updateKeyboardAnalogStick(
+                sourceLabel = sourceLabel,
+                rawX = rawX,
+                rawY = rawY,
+                deadzone = deadzone,
+                sensitivity = sensitivity,
+                active = active
+            )
+            return
+        }
+
         val adjX = applyDeadzoneAndCurve(rawX, deadzone, sensitivity)
         val adjY = applyDeadzoneAndCurve(rawY, deadzone, sensitivity)
         val state = StickState(x = adjX, y = adjY, active = active)
@@ -630,6 +653,101 @@ object InputBridge {
                 detail = "X=0.00  Y=0.00",
                 domain = BindingDomain.ANALOG_AXIS
             )
+        }
+    }
+
+    private fun updateKeyboardAnalogStick(
+        sourceLabel: String,
+        rawX: Float,
+        rawY: Float,
+        deadzone: Float,
+        sensitivity: Float,
+        active: Boolean
+    ) {
+        val duty = KeyboardAnalogModulator.computeDuty(
+            rawX = rawX,
+            rawY = rawY,
+            deadzone = deadzone,
+            sensitivity = sensitivity,
+            active = active
+        )
+        // Update local stick visual preview only — NEVER call webInputSink.onAnalogStick()
+        // so games like Dead by Daylight see pure Keyboard input with zero controller prompt flicker.
+        _leftStick.value = StickState(x = duty.adjX, y = duty.adjY, active = active && !duty.isIdle)
+
+        if (duty.isIdle) {
+            stopKeyboardAnalogModulator()
+            if (!active) {
+                recordTelemetry(
+                    sourceLabel = sourceLabel.ifBlank { "WASD 360°" },
+                    codeLabel = "WASD 360°",
+                    actionName = "KBD_CENTER",
+                    detail = "W/A/S/D released",
+                    domain = BindingDomain.KEYBOARD
+                )
+            }
+            return
+        }
+
+        keyboardAnalogSourceLabel = sourceLabel.ifBlank { "WASD 360°" }
+        keyboardAnalogDuty = duty
+
+        synchronized(keyboardAnalogLock) {
+            if (keyboardAnalogJob?.isActive != true) {
+                // Immediately step tick 0 for zero-latency initial key press
+                applyKeyboardAnalogKeySet(keyboardAnalogStepper.step(duty))
+                keyboardAnalogJob = keyboardAnalogScope.launch {
+                    while (true) {
+                        delay(16L)
+                        val currentDuty = keyboardAnalogDuty
+                        if (currentDuty.isIdle) {
+                            break
+                        }
+                        synchronized(keyboardAnalogLock) {
+                            applyKeyboardAnalogKeySet(keyboardAnalogStepper.step(currentDuty))
+                        }
+                    }
+                }
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        if (now - lastKeyboardAnalogTelemetryMs >= 160L) {
+            lastKeyboardAnalogTelemetryMs = now
+            val deg = ((Math.toDegrees(kotlin.math.atan2(duty.adjX.toDouble(), (-duty.adjY).toDouble())) + 360.0) % 360.0).toInt()
+            recordTelemetry(
+                sourceLabel = keyboardAnalogSourceLabel,
+                codeLabel = "WASD 360°",
+                actionName = "KBD_STEER",
+                detail = "${deg}°  W=${(duty.dutyW * 100).toInt()}% S=${(duty.dutyS * 100).toInt()}% A=${(duty.dutyA * 100).toInt()}% D=${(duty.dutyD * 100).toInt()}%",
+                domain = BindingDomain.KEYBOARD
+            )
+        }
+    }
+
+    private fun applyKeyboardAnalogKeySet(desired: Set<Int>) {
+        val previous = keyboardAnalogHeldKeys
+        if (previous == desired) return
+        val released = previous - desired
+        val pressed = desired - previous
+        // Release opposite/inactive keys first for SOCD-clean transitions
+        released.forEach { code ->
+            sendKeyToSink(code, KeyEvent.ACTION_UP, 0, BindingDomain.KEYBOARD)
+        }
+        pressed.forEach { code ->
+            sendKeyToSink(code, KeyEvent.ACTION_DOWN, 0, BindingDomain.KEYBOARD)
+        }
+        keyboardAnalogHeldKeys = desired
+        _activeClusterDirections.update { it + ("__wasd_analog__" to desired) }
+    }
+
+    private fun stopKeyboardAnalogModulator() {
+        synchronized(keyboardAnalogLock) {
+            keyboardAnalogDuty = KeyboardAnalogModulator.DutyVector()
+            keyboardAnalogJob?.cancel()
+            keyboardAnalogJob = null
+            keyboardAnalogStepper.reset()
+            applyKeyboardAnalogKeySet(emptySet())
         }
     }
 
@@ -932,6 +1050,7 @@ object InputBridge {
     }
 
     fun releaseAll() {
+        stopKeyboardAnalogModulator()
         activeReleaseFireJobs.values.forEach { it.cancel() }
         activeReleaseFireJobs.clear()
         activeAimHolds.clear()

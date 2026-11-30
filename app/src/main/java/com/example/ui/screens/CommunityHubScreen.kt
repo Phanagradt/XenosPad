@@ -141,6 +141,7 @@ import com.example.model.ProfileClipPost
 import com.example.model.ThemeComment
 import com.example.ui.components.AdminRoleBadge
 import com.example.ui.components.AppThemeWorkshopSection
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.FullScreenImageViewerDialog
 import com.example.ui.components.ImageCropAspect
 import com.example.ui.components.ImageEditProcessor
@@ -308,6 +309,7 @@ fun CommunityHubScreen(
     var showNewPostDialog by remember { mutableStateOf(false) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showUploadLayoutDialog by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
 
     LaunchedEffect(cloudUser?.uid) {
         onRefresh()
@@ -436,7 +438,13 @@ fun CommunityHubScreen(
                             onCreateTheme = onCreateTheme,
                             onEditTheme = onEditTheme,
                             onActivateTheme = onActivateTheme,
-                            onDeleteLocalTheme = onDeleteLocalTheme,
+                            onDeleteLocalTheme = { themeId ->
+                                val name = localThemes.firstOrNull { it.id == themeId }?.name ?: "this button theme"
+                                pendingDelete = Triple(
+                                    "Delete Button Theme?",
+                                    "Delete \"$name\" from your device? This cannot be undone."
+                                ) { onDeleteLocalTheme(themeId) }
+                            },
                             onInspectTheme = { inspectingTheme = it },
                             onToggleLikeTheme = onToggleLikeTheme,
                             onToggleFavoriteTheme = onToggleFavoriteTheme,
@@ -499,7 +507,13 @@ fun CommunityHubScreen(
                     onNewPostClick = { showNewPostDialog = true },
                     onInspectPost = { inspectingPost = it },
                     onToggleLikePost = onToggleLikePost,
-                    onDeletePost = onDeletePost,
+                    onDeletePost = { postId ->
+                        val title = communityPosts.firstOrNull { it.id == postId }?.title ?: "this post"
+                        pendingDelete = Triple(
+                            "Delete Post?",
+                            "Permanently delete \"$title\" from Community Discussions?"
+                        ) { onDeletePost(postId) }
+                    },
                     onOpenAuthorProfile = onOpenPublicProfile,
                     onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) }
                 )
@@ -529,11 +543,23 @@ fun CommunityHubScreen(
                     onPostClipFromGallery = onOpenGalleryForClip,
                     onViewClip = { viewingClip = it },
                     onToggleLikeClip = onToggleLikeClip,
-                    onDeleteClip = onDeleteClip,
+                    onDeleteClip = { clipId ->
+                        val title = myProfileClips.firstOrNull { it.id == clipId }?.title ?: "this clip"
+                        pendingDelete = Triple(
+                            "Delete Clip?",
+                            "Permanently delete \"$title\" from your profile?"
+                        ) { onDeleteClip(clipId) }
+                    },
                     onNewPostClick = { showNewPostDialog = true },
                     onInspectPost = { inspectingPost = it },
                     onToggleLikePost = onToggleLikePost,
-                    onDeletePost = onDeletePost,
+                    onDeletePost = { postId ->
+                        val title = myProfilePosts.firstOrNull { it.id == postId }?.title ?: "this post"
+                        pendingDelete = Triple(
+                            "Delete Post?",
+                            "Permanently delete \"$title\"?"
+                        ) { onDeletePost(postId) }
+                    },
                     onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) }
                 )
 
@@ -574,8 +600,13 @@ fun CommunityHubScreen(
             onToggleLike = { onToggleLikeTheme(liveTheme) },
             onToggleFavorite = { onToggleFavoriteTheme(liveTheme) },
             onDeletePublished = {
-                onDeletePublishedTheme(liveTheme.id)
-                inspectingTheme = null
+                pendingDelete = Triple(
+                    "Delete Published Theme?",
+                    "Remove \"${liveTheme.name}\" from the Button Theme Workshop? This cannot be undone."
+                ) {
+                    onDeletePublishedTheme(liveTheme.id)
+                    inspectingTheme = null
+                }
             },
             onOpenAuthorProfile = { uid ->
                 inspectingTheme = null
@@ -583,7 +614,12 @@ fun CommunityHubScreen(
             },
             onLoadComments = { cb -> onLoadThemeComments(liveTheme.id, cb) },
             onAddComment = { txt, cb -> onAddThemeComment(liveTheme.id, txt, cb) },
-            onDeleteComment = { cid, cb -> onDeleteThemeComment(liveTheme.id, cid, cb) }
+            onDeleteComment = { cid, cb ->
+                pendingDelete = Triple(
+                    "Delete Comment?",
+                    "Remove this comment permanently?"
+                ) { onDeleteThemeComment(liveTheme.id, cid, cb) }
+            }
         )
     }
 
@@ -602,7 +638,12 @@ fun CommunityHubScreen(
             onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) },
             onLoadComments = { cb -> onLoadPostComments(livePost.id, cb) },
             onAddComment = { txt, cb -> onAddPostComment(livePost.id, txt, cb) },
-            onDeleteComment = { cid, cb -> onDeletePostComment(livePost.id, cid, cb) }
+            onDeleteComment = { cid, cb ->
+                pendingDelete = Triple(
+                    "Delete Comment?",
+                    "Remove this comment permanently?"
+                ) { onDeletePostComment(livePost.id, cid, cb) }
+            }
         )
     }
 
@@ -613,8 +654,13 @@ fun CommunityHubScreen(
             isLiked = clip.id in likedClipIds,
             onToggleLike = { onToggleLikeClip(clip) },
             onDelete = {
-                onDeleteClip(clip.id)
-                viewingClip = null
+                pendingDelete = Triple(
+                    "Delete Clip?",
+                    "Permanently delete \"${clip.title}\" from your profile?"
+                ) {
+                    onDeleteClip(clip.id)
+                    viewingClip = null
+                }
             },
             onDismiss = { viewingClip = null }
         )
@@ -663,6 +709,18 @@ fun CommunityHubScreen(
                     showUploadLayoutDialog = false
                 }
             }
+        )
+    }
+
+    pendingDelete?.let { (title, message, action) ->
+        ConfirmDeleteDialog(
+            title = title,
+            message = message,
+            onConfirm = {
+                pendingDelete = null
+                action()
+            },
+            onDismiss = { pendingDelete = null }
         )
     }
 }
@@ -717,6 +775,7 @@ fun UserProfileScreen(
     var inspectingPost by remember { mutableStateOf<CommunityTopicPost?>(null) }
     var viewingClip by remember { mutableStateOf<ProfileClipPost?>(null) }
     var fullScreenImage by remember { mutableStateOf<Triple<ImageBitmap, String, String>?>(null) }
+    var pendingDelete by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
 
     LaunchedEffect(userId) {
         onLoadProfile(userId)
@@ -769,11 +828,23 @@ fun UserProfileScreen(
                 onPostClipFromGallery = {},
                 onViewClip = { viewingClip = it },
                 onToggleLikeClip = onToggleLikeClip,
-                onDeleteClip = onDeleteClip,
+                onDeleteClip = { clipId ->
+                    val title = clips.firstOrNull { it.id == clipId }?.title ?: "this clip"
+                    pendingDelete = Triple(
+                        "Delete Clip?",
+                        "Permanently delete \"$title\"?"
+                    ) { onDeleteClip(clipId) }
+                },
                 onNewPostClick = {},
                 onInspectPost = { inspectingPost = it },
                 onToggleLikePost = onToggleLikePost,
-                onDeletePost = onDeletePost,
+                onDeletePost = { postId ->
+                    val title = posts.firstOrNull { it.id == postId }?.title ?: "this post"
+                    pendingDelete = Triple(
+                        "Delete Post?",
+                        "Permanently delete \"$title\"?"
+                    ) { onDeletePost(postId) }
+                },
                 onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) },
                 isFollowing = isFollowing,
                 onToggleFollow = onToggleFollow,
@@ -805,13 +876,23 @@ fun UserProfileScreen(
             onToggleLike = { onToggleLikeTheme(theme) },
             onToggleFavorite = { onToggleFavoriteTheme(theme) },
             onDeletePublished = {
-                onDeletePublishedTheme(theme.id)
-                inspectingTheme = null
+                pendingDelete = Triple(
+                    "Delete Published Theme?",
+                    "Remove \"${theme.name}\" from the Workshop? This cannot be undone."
+                ) {
+                    onDeletePublishedTheme(theme.id)
+                    inspectingTheme = null
+                }
             },
             onOpenAuthorProfile = {},
             onLoadComments = { cb -> onLoadThemeComments(theme.id, cb) },
             onAddComment = { txt, cb -> onAddThemeComment(theme.id, txt, cb) },
-            onDeleteComment = { cid, cb -> onDeleteThemeComment(theme.id, cid, cb) }
+            onDeleteComment = { cid, cb ->
+                pendingDelete = Triple(
+                    "Delete Comment?",
+                    "Remove this comment permanently?"
+                ) { onDeleteThemeComment(theme.id, cid, cb) }
+            }
         )
     }
 
@@ -826,7 +907,12 @@ fun UserProfileScreen(
             onOpenFullScreenImage = { bmp, title, sub -> fullScreenImage = Triple(bmp, title, sub) },
             onLoadComments = { cb -> onLoadPostComments(post.id, cb) },
             onAddComment = { txt, cb -> onAddPostComment(post.id, txt, cb) },
-            onDeleteComment = { cid, cb -> onDeletePostComment(post.id, cid, cb) }
+            onDeleteComment = { cid, cb ->
+                pendingDelete = Triple(
+                    "Delete Comment?",
+                    "Remove this comment permanently?"
+                ) { onDeletePostComment(post.id, cid, cb) }
+            }
         )
     }
 
@@ -837,8 +923,13 @@ fun UserProfileScreen(
             isLiked = clip.id in likedClipIds,
             onToggleLike = { onToggleLikeClip(clip) },
             onDelete = {
-                onDeleteClip(clip.id)
-                viewingClip = null
+                pendingDelete = Triple(
+                    "Delete Clip?",
+                    "Permanently delete \"${clip.title}\"?"
+                ) {
+                    onDeleteClip(clip.id)
+                    viewingClip = null
+                }
             },
             onDismiss = { viewingClip = null }
         )
@@ -850,6 +941,18 @@ fun UserProfileScreen(
             title = title,
             subtitle = subtitle,
             onDismiss = { fullScreenImage = null }
+        )
+    }
+
+    pendingDelete?.let { (title, message, action) ->
+        ConfirmDeleteDialog(
+            title = title,
+            message = message,
+            onConfirm = {
+                pendingDelete = null
+                action()
+            },
+            onDismiss = { pendingDelete = null }
         )
     }
 }

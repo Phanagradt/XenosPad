@@ -58,6 +58,7 @@ enum class AxisPair(val displayName: String) {
     NONE("None"),
     LEFT_STICK("Left Stick (AXIS_X / AXIS_Y)"),
     RIGHT_STICK("Right Stick (AXIS_Z / AXIS_RZ)"),
+    WASD_ANALOG("Keyboard 360° Analog (Smooth W/A/S/D)"),
     WASD_KEYS("Keyboard W / A / S / D"),
     ARROW_KEYS("Keyboard Arrow Keys"),
     DPAD_4WAY("Gamepad D-Pad 4-Way"),
@@ -108,7 +109,8 @@ data class LayoutLayer(
     val zOrder: Int = 0,
     val defaultVisible: Boolean = true,
     val isLocked: Boolean = false,
-    val isBackgroundTouchpadLayer: Boolean = false
+    val isBackgroundTouchpadLayer: Boolean = false,
+    val editorHidden: Boolean = false
 )
 
 fun defaultLayoutLayers(): List<LayoutLayer> = listOf(

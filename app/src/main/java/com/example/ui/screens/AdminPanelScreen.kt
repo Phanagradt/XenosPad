@@ -94,6 +94,7 @@ import com.example.model.VerificationIconPreset
 import com.example.ui.components.AdminRoleBadge
 import com.example.ui.components.AdminRoleGoldDeep
 import com.example.ui.components.AdminRoleGoldLight
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.CosmeticItemPreviewTile
 import com.example.ui.components.FramedCommunityAvatar
 import com.example.ui.components.ProfileBannerSurface
@@ -347,6 +348,7 @@ private fun AdminItemCreatorTab(
     var borderWidthDp by remember { mutableFloatStateOf(3.2f) }
     var pickedImageUri by remember { mutableStateOf<Uri?>(null) }
     var previewImageB64 by remember { mutableStateOf<String?>(null) }
+    var deletingItem by remember { mutableStateOf<CosmeticItem?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -796,13 +798,25 @@ private fun AdminItemCreatorTab(
                                 }
                             }
                         }
-                        IconButton(onClick = { onDeleteItem(item) }) {
+                        IconButton(onClick = { deletingItem = item }) {
                             Icon(Icons.Default.DeleteOutline, contentDescription = "Delete Item", tint = MacroCoral)
                         }
                     }
                 }
             }
         }
+    }
+
+    deletingItem?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete Shop Item?",
+            message = "Permanently delete \"${target.name}\" from the cosmetic catalog?",
+            onConfirm = {
+                onDeleteItem(target)
+                deletingItem = null
+            },
+            onDismiss = { deletingItem = null }
+        )
     }
 }
 

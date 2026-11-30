@@ -125,6 +125,7 @@ import com.example.model.TriggerBehavior
 import com.example.model.VirtualControl
 import com.example.ui.EditorUiState
 import com.example.ui.components.CommandPickerSheetContent
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ControlInspectorSheetContent
 import com.example.ui.components.EditProfileMetaDialog
 import com.example.ui.components.GridSettingsContent
@@ -214,6 +215,7 @@ fun LayoutEditorScreen(
     var showBgDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showUnsavedDialog by remember { mutableStateOf(false) }
+    var showDeleteControlConfirm by remember { mutableStateOf(false) }
     var hideFloatingTools by remember { mutableStateOf(false) }
     val liveVisibleLayerIds by InputBridge.visibleLayerIds.collectAsState()
 
@@ -658,7 +660,7 @@ fun LayoutEditorScreen(
                     }
 
                     IconButton(
-                        onClick = onDeleteControl,
+                        onClick = { showDeleteControlConfirm = true },
                         modifier = Modifier
                             .size(38.dp)
                             .testTag("editor_delete_control_button")
@@ -719,6 +721,23 @@ fun LayoutEditorScreen(
                 onClose = { showLayersSheet = false }
             )
         }
+    }
+
+    if (showDeleteControlConfirm) {
+        val target = editorState.selectedControl
+        val displayLabel = target?.label?.takeIf { it.isNotBlank() }
+            ?: target?.binding?.commandTitle
+            ?: target?.controlType?.displayName
+            ?: "this control"
+        ConfirmDeleteDialog(
+            title = "Delete Control?",
+            message = "Remove \"$displayLabel\" from this layout?",
+            onConfirm = {
+                showDeleteControlConfirm = false
+                onDeleteControl()
+            },
+            onDismiss = { showDeleteControlConfirm = false }
+        )
     }
 
     if (showBgDialog) {

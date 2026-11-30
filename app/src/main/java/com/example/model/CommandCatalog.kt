@@ -35,6 +35,14 @@ object CommandCatalog {
     val analogCommands: List<InputBinding> = listOf(
         InputBinding("axis_left", BindingDomain.ANALOG_AXIS, KeyEvent.KEYCODE_UNKNOWN, codeLabel = "L-STICK", commandTitle = "Left Analog Stick (Move)", axisPair = AxisPair.LEFT_STICK),
         InputBinding("axis_right", BindingDomain.ANALOG_AXIS, KeyEvent.KEYCODE_UNKNOWN, codeLabel = "R-STICK", commandTitle = "Right Analog Stick (Camera)", axisPair = AxisPair.RIGHT_STICK),
+        InputBinding(
+            id = "analog_wasd_360",
+            domain = BindingDomain.KEYBOARD,
+            primaryKeyCode = KeyEvent.KEYCODE_W,
+            codeLabel = "WASD 360°",
+            commandTitle = "Keyboard 360° Analog Stick (Smooth W/A/S/D • No Controller Flicker)",
+            axisPair = AxisPair.WASD_ANALOG
+        ),
         InputBinding("touchpad_arrows", BindingDomain.KEYBOARD, KeyEvent.KEYCODE_DPAD_RIGHT, codeLabel = "CAM PAD", commandTitle = "Camera Touchpad (Arrow Look Keys)", axisPair = AxisPair.TOUCHPAD_ARROWS),
         InputBinding("touchpad_qe", BindingDomain.KEYBOARD, KeyEvent.KEYCODE_E, codeLabel = "Q/E PAD", commandTitle = "Camera Touchpad (Q/E Turn + Up/Down)", axisPair = AxisPair.TOUCHPAD_QE),
         InputBinding("touchpad_ijkl", BindingDomain.KEYBOARD, KeyEvent.KEYCODE_L, codeLabel = "IJKL PAD", commandTitle = "Camera Touchpad (I/J/K/L Look Keys)", axisPair = AxisPair.TOUCHPAD_IJKL),

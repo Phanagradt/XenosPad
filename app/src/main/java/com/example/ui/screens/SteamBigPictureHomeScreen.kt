@@ -87,6 +87,7 @@ import com.example.model.GfnRegionPreset
 import com.example.model.PinnedGame
 import com.example.model.WebStreamQualityConfig
 import com.example.ui.SystemReadiness
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.PinnedGameBannerArt
 import com.example.ui.components.PinnedGameEditorDialog
 import com.example.ui.components.PinnedGameLogoArt
@@ -315,6 +316,7 @@ fun SteamBigPictureHomeScreen(
     var selectedBottomTab by remember { mutableIntStateOf(0) } // 0 = WHAT'S NEW, 1 = COMMUNITY, 2 = DECK TOOLS
     var showAddPinDialog by remember { mutableStateOf(false) }
     var editingPinnedGame by remember { mutableStateOf<PinnedGame?>(null) }
+    var deletingPinnedGame by remember { mutableStateOf<PinnedGame?>(null) }
 
     val ambientColor by animateColorAsState(
         targetValue = focusedItem.ambientTopColor,
@@ -725,10 +727,7 @@ fun SteamBigPictureHomeScreen(
                                         Icon(Icons.Default.Edit, contentDescription = "Edit pinned game", tint = SteamFocusCyan, modifier = Modifier.size(16.dp))
                                     }
                                     TextButton(
-                                        onClick = {
-                                            onDeletePinnedGame(focusedItem.game.id)
-                                            focusedIndex = 0
-                                        }
+                                        onClick = { deletingPinnedGame = focusedItem.game }
                                     ) {
                                         Icon(Icons.Default.DeleteOutline, contentDescription = "Unpin", tint = Color(0xFFE07070), modifier = Modifier.size(16.dp))
                                     }
@@ -869,10 +868,23 @@ fun SteamBigPictureHomeScreen(
                 editingPinnedGame = null
             },
             onDelete = {
-                onDeletePinnedGame(target.id)
-                editingPinnedGame = null
-                focusedIndex = 0
+                deletingPinnedGame = target
             }
+        )
+    }
+
+    deletingPinnedGame?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Remove Pinned Game?",
+            message = "Unpin \"${target.title}\" from your library shelf?",
+            confirmLabel = "Remove",
+            onConfirm = {
+                onDeletePinnedGame(target.id)
+                if (editingPinnedGame?.id == target.id) editingPinnedGame = null
+                focusedIndex = 0
+                deletingPinnedGame = null
+            },
+            onDismiss = { deletingPinnedGame = null }
         )
     }
 }

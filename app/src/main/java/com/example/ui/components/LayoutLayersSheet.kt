@@ -88,6 +88,7 @@ fun LayoutLayersSheetContent(
     }
     var showAddDialog by remember { mutableStateOf(false) }
     var renamingLayer by remember { mutableStateOf<LayoutLayer?>(null) }
+    var deletingLayer by remember { mutableStateOf<LayoutLayer?>(null) }
 
     Column(
         modifier = Modifier
@@ -319,7 +320,7 @@ fun LayoutLayersSheetContent(
                                 }
                                 if (canDelete) {
                                     IconButton(
-                                        onClick = { onDeleteLayer(layer.id) },
+                                        onClick = { deletingLayer = layer },
                                         modifier = Modifier
                                             .size(36.dp)
                                             .testTag("layer_delete_${layer.id}")
@@ -397,6 +398,23 @@ fun LayoutLayersSheetContent(
             dismissButton = {
                 TextButton(onClick = { renamingLayer = null }) { Text("Cancel") }
             }
+        )
+    }
+
+    deletingLayer?.let { target ->
+        val count = profile.controls.count { profile.effectiveLayerIdFor(it) == target.id }
+        ConfirmDeleteDialog(
+            title = "Delete Layer?",
+            message = if (count > 0) {
+                "Delete \"${target.name}\"? Its $count control${if (count == 1) "" else "s"} will be moved back to Layer 1."
+            } else {
+                "Delete \"${target.name}\"? This cannot be undone."
+            },
+            onConfirm = {
+                onDeleteLayer(target.id)
+                deletingLayer = null
+            },
+            onDismiss = { deletingLayer = null }
         )
     }
 }

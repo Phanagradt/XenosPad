@@ -651,6 +651,7 @@ class CloudLayoutSyncRepository(
                 result["layerZOrder"] = layer.zOrder
                 result["layerDefaultVisible"] = layer.defaultVisible
                 result["layerLocked"] = layer.isLocked
+                result["layerEditorHidden"] = layer.editorHidden
             }
             ctrl.customBackgroundColorHex?.let { result["customBackgroundColorHex"] = it }
             ctrl.customStrokeColorHex?.let { result["customStrokeColorHex"] = it }
@@ -684,12 +685,13 @@ class CloudLayoutSyncRepository(
                 val hasExplicitMeta = map.containsKey("layerName") ||
                     map.containsKey("layerZOrder") ||
                     map.containsKey("layerDefaultVisible") ||
-                    map.containsKey("layerLocked")
+                    map.containsKey("layerLocked") ||
+                    map.containsKey("layerEditorHidden")
                 if (hasExplicitMeta || layerId !in mapById) {
                     val defaultZ = if (layerId == com.example.model.LAYER_ID_BG_TOUCHPAD) -1000 else mapById.size
                     val defaultName = when (layerId) {
-                        com.example.model.LAYER_ID_MAIN -> "Main Layer"
-                        com.example.model.LAYER_ID_BG_TOUCHPAD -> "Touchpad Background"
+                        com.example.model.LAYER_ID_MAIN -> "Layer 1"
+                        com.example.model.LAYER_ID_BG_TOUCHPAD -> "Invisible Touchpad"
                         else -> "Layer ${mapById.size}"
                     }
                     mapById[layerId] = com.example.model.LayoutLayer(
@@ -698,7 +700,8 @@ class CloudLayoutSyncRepository(
                         zOrder = (map["layerZOrder"] as? Number)?.toInt() ?: defaultZ,
                         defaultVisible = (map["layerDefaultVisible"] as? Boolean) ?: true,
                         isLocked = (map["layerLocked"] as? Boolean) ?: false,
-                        isBackgroundTouchpadLayer = (layerId == com.example.model.LAYER_ID_BG_TOUCHPAD)
+                        isBackgroundTouchpadLayer = (layerId == com.example.model.LAYER_ID_BG_TOUCHPAD),
+                        editorHidden = (map["layerEditorHidden"] as? Boolean) ?: false
                     )
                 }
             }

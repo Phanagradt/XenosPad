@@ -2,8 +2,10 @@ package com.example.data
 
 import com.example.model.ControllerProfile
 import com.example.model.GameGenre
+import com.example.model.LayoutLayer
 import com.example.model.PresetProfiles
 import com.example.model.VirtualControl
+import com.example.model.defaultLayoutLayers
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -21,6 +23,9 @@ class ProfileRepository(private val profileDao: ProfileDao) {
     private val controlListType =
         Types.newParameterizedType(List::class.java, VirtualControl::class.java)
     private val controlListAdapter = moshi.adapter<List<VirtualControl>>(controlListType)
+    private val layerListType =
+        Types.newParameterizedType(List::class.java, LayoutLayer::class.java)
+    private val layerListAdapter = moshi.adapter<List<LayoutLayer>>(layerListType)
     private val profileAdapter = moshi.adapter(ControllerProfile::class.java)
 
     val profiles: Flow<List<ControllerProfile>> =
@@ -116,6 +121,7 @@ class ProfileRepository(private val profileDao: ProfileDao) {
         gameTitle = gameTitle,
         genre = genre.name,
         controlsJson = controlListAdapter.toJson(controls),
+        layersJson = layerListAdapter.toJson(resolvedLayers()),
         globalOpacity = globalOpacity,
         gridSnap = gridSnap,
         isActive = isActive,
@@ -127,6 +133,15 @@ class ProfileRepository(private val profileDao: ProfileDao) {
             controlListAdapter.fromJson(controlsJson)
         }.getOrNull() ?: emptyList()
 
+        val parsedLayers = if (layersJson.isBlank()) {
+            defaultLayoutLayers()
+        } else {
+            runCatching { layerListAdapter.fromJson(layersJson) }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: defaultLayoutLayers()
+        }
+
         val parsedGenre = runCatching { GameGenre.valueOf(genre) }.getOrDefault(GameGenre.CUSTOM)
         return ControllerProfile(
             id = id,
@@ -134,6 +149,7 @@ class ProfileRepository(private val profileDao: ProfileDao) {
             gameTitle = gameTitle,
             genre = parsedGenre,
             controls = parsedControls,
+            layers = parsedLayers,
             globalOpacity = globalOpacity,
             gridSnap = gridSnap,
             isActive = isActive,

@@ -71,6 +71,7 @@ import com.example.model.ProfileTemplate
 import com.example.ui.CloudSaveUiState
 import com.example.ui.ShareCodeUiState
 import com.example.ui.components.CloudSaveCompactBanner
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.PlatformFeatureCard
 import com.example.ui.components.PlatformFeatureHeader
 import com.example.ui.components.PlatformSegmentedTabs
@@ -121,6 +122,7 @@ fun ProfilesScreen(
     var showShareExportDialog by remember { mutableStateOf(false) }
     var showShareImportDialog by remember { mutableStateOf(false) }
     var uploadingProfile by remember { mutableStateOf<ControllerProfile?>(null) }
+    var deletingProfile by remember { mutableStateOf<ControllerProfile?>(null) }
     var showUploadDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(shareCodeState) {
@@ -327,7 +329,7 @@ fun ProfilesScreen(
                                 },
                                 onDuplicate = { onDuplicateProfile(profile) },
                                 onExport = { onExportProfileClick(profile) },
-                                onDelete = { onDeleteProfile(profile.id) }
+                                onDelete = { deletingProfile = profile }
                             )
                         }
                     }
@@ -349,6 +351,18 @@ fun ProfilesScreen(
                 Icon(Icons.Default.Add, contentDescription = "Create New Profile")
             }
         }
+    }
+
+    deletingProfile?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete Layout Profile?",
+            message = "Delete \"${target.name}\" (${target.controls.size} controls)? This cannot be undone.",
+            onConfirm = {
+                onDeleteProfile(target.id)
+                deletingProfile = null
+            },
+            onDismiss = { deletingProfile = null }
+        )
     }
 
     if (showCreateDialog) {

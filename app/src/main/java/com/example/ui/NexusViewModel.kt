@@ -1387,16 +1387,26 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     fun openEditor(profileId: String) {
         viewModelScope.launch {
             val loaded = profileRepo.getProfile(profileId) ?: activeProfile.value
-            val defaultLayer = loaded?.resolvedLayers()
-                ?.firstOrNull { !it.isBackgroundTouchpadLayer }?.id ?: LAYER_ID_MAIN
+            val resolvedLayers = loaded?.resolvedLayers().orEmpty()
+            val initialHidden = resolvedLayers
+                .filter { it.editorHidden }
+                .map { it.id }
+                .toSet()
+            val defaultLayer = resolvedLayers
+                .firstOrNull { !it.isBackgroundTouchpadLayer && it.id !in initialHidden }?.id
+                ?: resolvedLayers.firstOrNull { !it.isBackgroundTouchpadLayer }?.id
+                ?: LAYER_ID_MAIN
+            val firstVisibleControlId = loaded?.controls?.firstOrNull { ctrl ->
+                loaded.effectiveLayerIdFor(ctrl) !in initialHidden
+            }?.id
             _editorState.value = EditorUiState(
                 profile = loaded,
-                selectedControlId = loaded?.controls?.firstOrNull()?.id,
+                selectedControlId = firstVisibleControlId,
                 isPlayTestMode = false,
                 hasUnsavedChanges = false,
                 undoStack = emptyList(),
                 activeEditorLayerId = defaultLayer,
-                editorHiddenLayerIds = emptySet()
+                editorHiddenLayerIds = initialHidden
             )
         }
     }
@@ -1427,12 +1437,22 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 state.editorHiddenLayerIds + layerId
             }
+            val nowHidden = layerId in nextHidden
+            val updatedProfile = state.profile?.let { current ->
+                current.copy(
+                    layers = current.resolvedLayers().map { layer ->
+                        if (layer.id == layerId) layer.copy(editorHidden = nowHidden) else layer
+                    }
+                )
+            }
             val selectedHidden = state.selectedControl?.let { ctrl ->
-                state.profile?.effectiveLayerIdFor(ctrl) in nextHidden
+                updatedProfile?.effectiveLayerIdFor(ctrl) in nextHidden
             } == true
             state.copy(
+                profile = updatedProfile,
                 editorHiddenLayerIds = nextHidden,
-                selectedControlId = if (selectedHidden) null else state.selectedControlId
+                selectedControlId = if (selectedHidden) null else state.selectedControlId,
+                hasUnsavedChanges = updatedProfile != null || state.hasUnsavedChanges
             )
         }
     }

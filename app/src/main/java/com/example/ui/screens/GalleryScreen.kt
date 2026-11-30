@@ -93,6 +93,7 @@ import com.example.model.LocalNexusStrings
 import com.example.model.RecordingConfigHelper
 import com.example.model.RecordingFps
 import com.example.model.RecordingResolution
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.model.ReplayBufferPreset
 import com.example.service.ScreenCaptureService
 import com.example.ui.components.PlatformFeatureHeader
@@ -141,6 +142,7 @@ fun GalleryScreen(
     var filterTab by remember { mutableStateOf(GalleryFilterTab.ALL) }
     var viewingItem by remember { mutableStateOf<CapturedMediaItem?>(null) }
     var postingClipItem by remember { mutableStateOf<CapturedMediaItem?>(null) }
+    var deletingMediaItem by remember { mutableStateOf<CapturedMediaItem?>(null) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -472,10 +474,7 @@ fun GalleryScreen(
                     onClick = { viewingItem = item },
                     onPostToProfile = { postingClipItem = item },
                     onShare = { shareMediaItem(context, item) },
-                    onDelete = {
-                        CaptureBridge.deleteMediaItem(context, item)
-                        onShowMessage("Deleted ${item.fileName}")
-                    }
+                    onDelete = { deletingMediaItem = item }
                 )
             }
         }
@@ -490,11 +489,21 @@ fun GalleryScreen(
                 postingClipItem = current
             },
             onShare = { shareMediaItem(context, current) },
-            onDelete = {
-                CaptureBridge.deleteMediaItem(context, current)
-                viewingItem = null
-                onShowMessage("Deleted ${current.fileName}")
-            }
+            onDelete = { deletingMediaItem = current }
+        )
+    }
+
+    deletingMediaItem?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete Capture?",
+            message = "Permanently delete \"${target.fileName}\" from your gallery?",
+            onConfirm = {
+                CaptureBridge.deleteMediaItem(context, target)
+                if (viewingItem?.id == target.id) viewingItem = null
+                onShowMessage("Deleted ${target.fileName}")
+                deletingMediaItem = null
+            },
+            onDismiss = { deletingMediaItem = null }
         )
     }
 

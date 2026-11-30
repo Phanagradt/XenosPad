@@ -88,6 +88,7 @@ fun AppThemeWorkshopSection(
 ) {
     val palette = rememberPlatformFeaturePalette(AppFeatureSection.WORKSHOP)
     var inspectingTheme by remember { mutableStateOf<AppThemeWorkshopItem?>(null) }
+    var deletingTheme by remember { mutableStateOf<AppThemeWorkshopItem?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -364,7 +365,7 @@ fun AppThemeWorkshopSection(
                                 }
                             } else if (isOwner) {
                                 IconButton(
-                                    onClick = { onDeleteWorkshopTheme(item.id) },
+                                    onClick = { deletingTheme = item },
                                     modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(Icons.Default.Delete, contentDescription = "Delete Theme", tint = MacroCoral, modifier = Modifier.size(18.dp))
@@ -493,15 +494,25 @@ fun AppThemeWorkshopSection(
                 inspectingTheme = null
             },
             onToggleLike = { onToggleLike(liveItem) },
-            onDelete = {
-                onDeleteWorkshopTheme(liveItem.id)
-                inspectingTheme = null
-            },
+            onDelete = { deletingTheme = liveItem },
             onOpenAuthorProfile = { uid ->
                 inspectingTheme = null
                 onOpenAuthorProfile(uid)
             },
             onToggleFollowCreator = onToggleFollowCreator
+        )
+    }
+
+    deletingTheme?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete App Theme?",
+            message = "Remove \"${target.name}\" from the App Theme Workshop? This cannot be undone.",
+            onConfirm = {
+                onDeleteWorkshopTheme(target.id)
+                if (inspectingTheme?.id == target.id) inspectingTheme = null
+                deletingTheme = null
+            },
+            onDismiss = { deletingTheme = null }
         )
     }
 }
