@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -115,7 +116,8 @@ fun buildControlBadgeText(
 ): String {
     if (control.controlType == ControlType.CANCEL_AIM ||
         control.controlType == ControlType.LAYER_TOGGLE ||
-        control.controlType == ControlType.INVISIBLE_TOUCHPAD
+        control.controlType == ControlType.INVISIBLE_TOUCHPAD ||
+        control.controlType == ControlType.RADIAL_WHEEL
     ) {
         return ""
     }
@@ -155,7 +157,11 @@ fun VirtualControlCanvasItem(
         if (!isEditMode && isTurboHolding && control.behavior == TriggerBehavior.TURBO) {
             val intervalMs = (1000L / control.turboRateHz.coerceIn(2, 24)).coerceAtLeast(35L)
             while (isTurboHolding) {
-                InputBridge.pulseTurbo(currentControl.label, currentControl.binding)
+                InputBridge.pulseTurbo(
+                    sourceLabel = currentControl.label,
+                    binding = currentControl.binding,
+                    extraBindings = currentControl.comboExtraBindings
+                )
                 delay(intervalMs)
             }
         }
@@ -236,6 +242,15 @@ fun VirtualControlCanvasItem(
                     activeProfile = currentProfile
                 )
             }
+            ControlType.RADIAL_WHEEL -> {
+                RadialWheelSurface(
+                    control = control,
+                    accentColor = accentColor,
+                    isEditMode = isEditMode,
+                    isSelected = isSelected,
+                    vibrationMode = currentVibration
+                )
+            }
             ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> {
                 DirectionalPadSurface(
                     control = control,
@@ -254,21 +269,38 @@ fun VirtualControlCanvasItem(
                     isSelected = isSelected,
                     isPressed = isPressed || isTurboHolding,
                     isToggled = isToggled,
+                    vibrationMode = currentVibration,
                     onPressStart = {
                         SystemIntegrations.performKeyHaptic(
                             view = view,
                             vibrationMode = currentVibration,
                             controlEnabled = currentControl.hapticOnPress
                         )
+                        val extras = currentControl.comboExtraBindings
                         when (currentControl.behavior) {
                             TriggerBehavior.HOLD -> {
-                                InputBridge.pressControl(currentControl.id, currentControl.label, currentControl.binding)
+                                InputBridge.pressControlWithCombos(
+                                    currentControl.id,
+                                    currentControl.label,
+                                    currentControl.binding,
+                                    extras
+                                )
                             }
                             TriggerBehavior.HOLD_AIM_RELEASE_FIRE -> {
-                                InputBridge.pressControl(currentControl.id, currentControl.label, currentControl.binding)
+                                InputBridge.pressControlWithCombos(
+                                    currentControl.id,
+                                    currentControl.label,
+                                    currentControl.binding,
+                                    extras
+                                )
                             }
                             TriggerBehavior.TOGGLE -> {
-                                InputBridge.toggleControl(currentControl.id, currentControl.label, currentControl.binding)
+                                InputBridge.toggleControl(
+                                    currentControl.id,
+                                    currentControl.label,
+                                    currentControl.binding,
+                                    extras
+                                )
                             }
                             TriggerBehavior.TURBO -> {
                                 isTurboHolding = true
@@ -276,9 +308,15 @@ fun VirtualControlCanvasItem(
                         }
                     },
                     onPressEnd = {
+                        val extras = currentControl.comboExtraBindings
                         when (currentControl.behavior) {
                             TriggerBehavior.HOLD -> {
-                                InputBridge.releaseControl(currentControl.id, currentControl.label, currentControl.binding)
+                                InputBridge.releaseControlWithCombos(
+                                    currentControl.id,
+                                    currentControl.label,
+                                    currentControl.binding,
+                                    extras
+                                )
                             }
                             TriggerBehavior.HOLD_AIM_RELEASE_FIRE -> {
                                 val fireBinding = currentControl.releaseBinding
@@ -290,6 +328,14 @@ fun VirtualControlCanvasItem(
                                     fireBinding = fireBinding,
                                     pulseMs = currentControl.releasePulseMs.toLong()
                                 )
+                                if (extras.isNotEmpty()) {
+                                    InputBridge.releaseControlWithCombos(
+                                        currentControl.id,
+                                        currentControl.label,
+                                        currentControl.binding,
+                                        extras
+                                    )
+                                }
                             }
                             TriggerBehavior.TURBO -> {
                                 isTurboHolding = false
@@ -324,19 +370,29 @@ private fun ActionButtonSurface(
     isSelected: Boolean,
     isPressed: Boolean,
     isToggled: Boolean,
+    vibrationMode: VibrationMode,
     onPressStart: () -> Unit,
     onPressEnd: () -> Unit
 ) {
+    val view = LocalView.current
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     var isLocallyPressed by remember(control.id) { mutableStateOf(false) }
     var buttonOriginInRoot by remember(control.id) { mutableStateOf(Offset.Zero) }
+    var lastTapUpMs by remember(control.id) { mutableStateOf(0L) }
+    var pendingSingleTapJob by remember(control.id) { mutableStateOf<Job?>(null) }
     val active = isPressed || isLocallyPressed || isToggled
     val fillAlpha = if (active) 0.42f else 0.16f
     val borderColor = if (active) accentColor else accentColor.copy(alpha = 0.72f)
     val latestOnPressStart by rememberUpdatedState(onPressStart)
     val latestOnPressEnd by rememberUpdatedState(onPressEnd)
     val latestControl by rememberUpdatedState(control)
+    val latestVibration by rememberUpdatedState(vibrationMode)
     val dragStickRadiusPx = with(density) { 46.dp.toPx() }.coerceAtLeast(24f)
+
+    DisposableEffect(control.id) {
+        onDispose { pendingSingleTapJob?.cancel() }
+    }
 
     val touchModifier = if (!isEditMode) {
         Modifier.pointerInput(
@@ -345,7 +401,11 @@ private fun ActionButtonSurface(
             control.dragToAimEnabled,
             control.dragAimMode,
             control.dragAimSensitivity,
-            control.dragAimInvertY
+            control.dragAimInvertY,
+            control.holdBinding,
+            control.doubleTapBinding,
+            control.dualActionHoldMs,
+            control.comboExtraBindings
         ) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -353,6 +413,99 @@ private fun ActionButtonSurface(
                 down.consume()
                 isLocallyPressed = true
                 InputBridge.beginOverlayTouch()
+                InputBridge.emitTouchVisualizerRipple(
+                    xPx = buttonOriginInRoot.x + down.position.x,
+                    yPx = buttonOriginInRoot.y + down.position.y,
+                    accentHex = latestControl.accent.hex,
+                    label = latestControl.label.ifBlank { latestControl.binding.codeLabel }
+                )
+
+                val dualHoldBinding = latestControl.holdBinding
+                val dualDoubleTapBinding = latestControl.doubleTapBinding
+                val useDualGestureMode = (dualHoldBinding != null || dualDoubleTapBinding != null) &&
+                    latestControl.behavior == TriggerBehavior.HOLD &&
+                    !latestControl.dragToAimEnabled
+
+                if (useDualGestureMode) {
+                    SystemIntegrations.performKeyHaptic(
+                        view = view,
+                        vibrationMode = latestVibration,
+                        controlEnabled = latestControl.hapticOnPress
+                    )
+                    var holdTriggered = false
+                    val holdJob = if (dualHoldBinding != null) {
+                        scope.launch {
+                            delay(latestControl.dualActionHoldMs.coerceIn(150, 650).toLong())
+                            holdTriggered = true
+                            SystemIntegrations.performKeyHaptic(
+                                view = view,
+                                vibrationMode = latestVibration,
+                                controlEnabled = latestControl.hapticOnPress
+                            )
+                            InputBridge.pressControl(
+                                controlId = "${latestControl.id}_hold",
+                                sourceLabel = "${latestControl.label.ifBlank { latestControl.binding.codeLabel }} (Hold)",
+                                binding = dualHoldBinding
+                            )
+                        }
+                    } else null
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val tracked = event.changes.firstOrNull { it.id == pointerId }
+                            if (tracked == null || !tracked.pressed) break
+                            tracked.consume()
+                        }
+                    } finally {
+                        holdJob?.cancel()
+                        isLocallyPressed = false
+                        if (holdTriggered && dualHoldBinding != null) {
+                            InputBridge.releaseControl(
+                                controlId = "${latestControl.id}_hold",
+                                sourceLabel = "${latestControl.label.ifBlank { latestControl.binding.codeLabel }} (Hold)",
+                                binding = dualHoldBinding
+                            )
+                        } else {
+                            val now = System.currentTimeMillis()
+                            if (dualDoubleTapBinding != null && (now - lastTapUpMs) in 1L..270L) {
+                                pendingSingleTapJob?.cancel()
+                                pendingSingleTapJob = null
+                                lastTapUpMs = 0L
+                                InputBridge.pulseBinding(
+                                    sourceLabel = "${latestControl.label.ifBlank { latestControl.binding.codeLabel }} (2x)",
+                                    binding = dualDoubleTapBinding,
+                                    pulseMs = 80L,
+                                    accentHex = latestControl.accent.hex
+                                )
+                            } else if (dualDoubleTapBinding != null) {
+                                lastTapUpMs = now
+                                pendingSingleTapJob?.cancel()
+                                pendingSingleTapJob = scope.launch {
+                                    delay(215L)
+                                    InputBridge.pulseBinding(
+                                        sourceLabel = latestControl.label.ifBlank { latestControl.binding.codeLabel },
+                                        binding = latestControl.binding,
+                                        extraBindings = latestControl.comboExtraBindings,
+                                        pulseMs = 75L,
+                                        accentHex = latestControl.accent.hex
+                                    )
+                                }
+                            } else {
+                                InputBridge.pulseBinding(
+                                    sourceLabel = latestControl.label.ifBlank { latestControl.binding.codeLabel },
+                                    binding = latestControl.binding,
+                                    extraBindings = latestControl.comboExtraBindings,
+                                    pulseMs = 75L,
+                                    accentHex = latestControl.accent.hex
+                                )
+                            }
+                        }
+                        InputBridge.endOverlayTouch()
+                    }
+                    return@awaitEachGesture
+                }
+
                 val supportsCancel = latestControl.dragToAimEnabled ||
                     latestControl.behavior == TriggerBehavior.HOLD_AIM_RELEASE_FIRE
                 if (supportsCancel) {
@@ -497,6 +650,10 @@ private fun ActionButtonSurface(
     val customBitmap = remember(control.customImageBase64) {
         ButtonImageCodec.decodeBase64ToImageBitmap(control.customImageBase64)
     }
+    val customPressedBitmap = remember(control.customPressedImageBase64) {
+        ButtonImageCodec.decodeBase64ToImageBitmap(control.customPressedImageBase64)
+    }
+    val activeIconBitmap = if (active && customPressedBitmap != null) customPressedBitmap else customBitmap
     val customBgBitmap = remember(control.customBackgroundBase64) {
         ButtonImageCodec.decodeBase64ToImageBitmap(control.customBackgroundBase64)
     }
@@ -608,8 +765,8 @@ private fun ActionButtonSurface(
             }
         }
 
-        // Layer 3: Custom icon artwork with independent size scale & opacity
-        if (customBitmap != null) {
+        // Layer 3: Custom icon artwork (or pressed-state artwork when active) with independent size scale & opacity
+        if (activeIconBitmap != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -618,28 +775,29 @@ private fun ActionButtonSurface(
                 contentAlignment = Alignment.Center
             ) {
                 Image(
-                    bitmap = customBitmap,
+                    bitmap = activeIconBitmap,
                     contentDescription = if (control.label.isNotBlank()) "${control.label} custom icon" else "Custom button icon",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = imageScale
-                            scaleY = imageScale
+                            val pressBoost = if (active) 1.05f else 1.0f
+                            scaleX = imageScale * pressBoost
+                            scaleY = imageScale * pressBoost
                             alpha = imageOpacity
                         }
                 )
             }
         }
 
-        // Active press highlight glow
+        // Active press highlight glow (subtler when dedicated pressed-state artwork is active)
         if (active) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(2.dp)
                     .clip(clipShape)
-                    .background(accentColor.copy(alpha = 0.24f))
+                    .background(accentColor.copy(alpha = if (customPressedBitmap != null) 0.10f else 0.24f))
             )
         }
 
@@ -796,160 +954,441 @@ private fun AnalogStickSurface(
     val view = LocalView.current
     val density = LocalDensity.current
     val latestVibration by rememberUpdatedState(vibrationMode)
+    val latestControl by rememberUpdatedState(control)
     var stickX by remember(control.id) { mutableFloatStateOf(0f) }
     var stickY by remember(control.id) { mutableFloatStateOf(0f) }
     var isActive by remember(control.id) { mutableStateOf(false) }
+    var isAutoSprintLocked by remember(control.id) { mutableStateOf(false) }
+    var isHoveringSprintLock by remember(control.id) { mutableStateOf(false) }
+    var floatingAnchorX by remember(control.id) { mutableFloatStateOf(0f) }
+    var floatingAnchorY by remember(control.id) { mutableFloatStateOf(0f) }
+    var rootOrigin by remember(control.id) { mutableStateOf(Offset.Zero) }
 
-    val radiusPx = with(density) { (control.sizeDp.dp / 2f).toPx() }
-    val thumbRadiusPx = radiusPx * 0.36f
-    val maxTravel = (radiusPx - thumbRadiusPx).coerceAtLeast(12f)
+    val customThumbBitmap = remember(control.customImageBase64) {
+        ButtonImageCodec.decodeBase64ToImageBitmap(control.customImageBase64)
+    }
+    val customPressedThumbBitmap = remember(control.customPressedImageBase64) {
+        ButtonImageCodec.decodeBase64ToImageBitmap(control.customPressedImageBase64)
+    }
+    val customBgBitmap = remember(control.customBackgroundBase64) {
+        ButtonImageCodec.decodeBase64ToImageBitmap(control.customBackgroundBase64)
+    }
+    val customStrokeBitmap = remember(control.customStrokeBase64) {
+        ButtonImageCodec.decodeBase64ToImageBitmap(control.customStrokeBase64)
+    }
+    val resolvedBgColor = control.customBackgroundColorHex?.let { Color(it) } ?: Color(0xFF0C121B)
+    val resolvedStrokeColor = control.customStrokeColorHex?.let { Color(it) } ?: accentColor
+    val thumbScale = control.customImageScale.coerceIn(0.30f, 1.80f)
+    val thumbOpacity = control.customImageOpacity.coerceIn(0.10f, 1.0f)
+    val bgOpacity = control.customBackgroundOpacity.coerceIn(0.10f, 1.0f)
+    val strokeOpacity = control.customStrokeOpacity.coerceIn(0.10f, 1.0f)
+    val baseStrokeDp = control.strokeWidthDp.coerceIn(0.5f, 6.0f)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (!isEditMode) {
-                    Modifier.pointerInput(control.id, control.deadzone, control.sensitivity) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val pointerId = down.id
-                            down.consume()
-                            isActive = true
-                            InputBridge.beginOverlayTouch()
-                            SystemIntegrations.performKeyHaptic(
-                                view = view,
-                                vibrationMode = latestVibration,
-                                controlEnabled = control.hapticOnPress
-                            )
-                            val center = Offset(size.width / 2f, size.height / 2f)
-
-                            fun updateFromPos(pos: Offset) {
-                                val dx = pos.x - center.x
-                                val dy = pos.y - center.y
-                                val dist = hypot(dx, dy)
-                                val clamped = dist.coerceAtMost(maxTravel)
-                                val angle = kotlin.math.atan2(dy, dx)
-                                val normX = if (maxTravel > 0f) (clamped * cos(angle)) / maxTravel else 0f
-                                val normY = if (maxTravel > 0f) (clamped * sin(angle)) / maxTravel else 0f
-                                stickX = normX
-                                stickY = normY
-                                InputBridge.updateAnalogStick(
-                                    axisPair = control.binding.axisPair,
-                                    sourceLabel = control.label,
-                                    rawX = normX,
-                                    rawY = normY,
-                                    deadzone = control.deadzone,
-                                    sensitivity = control.sensitivity,
-                                    active = true
-                                )
-                            }
-
-                            updateFromPos(down.position)
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val pointer = event.changes.firstOrNull { it.id == pointerId }
-                                    if (pointer == null || !pointer.pressed) {
-                                        break
-                                    }
-                                    pointer.consume()
-                                    updateFromPos(pointer.position)
-                                }
-                            } finally {
-                                isActive = false
-                                stickX = 0f
-                                stickY = 0f
-                                InputBridge.updateAnalogStick(
-                                    axisPair = control.binding.axisPair,
-                                    sourceLabel = control.label,
-                                    rawX = 0f,
-                                    rawY = 0f,
-                                    deadzone = control.deadzone,
-                                    sensitivity = control.sensitivity,
-                                    active = false
-                                )
-                                InputBridge.endOverlayTouch()
-                            }
-                        }
-                    }
-                } else {
-                    Modifier
+    DisposableEffect(control.id) {
+        onDispose {
+            if (isAutoSprintLocked) {
+                isAutoSprintLocked = false
+                latestControl.autoSprintBonusBinding?.let { bonus ->
+                    InputBridge.releaseControl("${latestControl.id}_autosprint", "Auto-Sprint", bonus)
                 }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val outerR = (size.minDimension / 2f) - 2.dp.toPx()
-
-            drawCircle(
-                color = Color(0xFF0C121B).copy(alpha = 0.62f),
-                radius = outerR
-            )
-            drawCircle(
-                color = accentColor.copy(alpha = if (isActive || isSelected) 0.85f else 0.45f),
-                radius = outerR,
-                style = Stroke(width = if (isActive) 2.5.dp.toPx() else 1.5.dp.toPx())
-            )
-            drawCircle(
-                color = accentColor.copy(alpha = 0.22f),
-                radius = outerR * control.deadzone.coerceIn(0.05f, 0.45f),
-                style = Stroke(width = 1.dp.toPx())
-            )
-            drawLine(
-                color = accentColor.copy(alpha = 0.16f),
-                start = Offset(center.x - outerR * 0.7f, center.y),
-                end = Offset(center.x + outerR * 0.7f, center.y),
-                strokeWidth = 1.dp.toPx()
-            )
-            drawLine(
-                color = accentColor.copy(alpha = 0.16f),
-                start = Offset(center.x, center.y - outerR * 0.7f),
-                end = Offset(center.x, center.y + outerR * 0.7f),
-                strokeWidth = 1.dp.toPx()
-            )
-
-            val puckCenter = Offset(
-                x = center.x + stickX * maxTravel,
-                y = center.y + stickY * maxTravel
-            )
-            if (isActive) {
-                drawLine(
-                    color = accentColor.copy(alpha = 0.65f),
-                    start = center,
-                    end = puckCenter,
-                    strokeWidth = 2.dp.toPx()
+                InputBridge.updateAnalogStick(
+                    axisPair = latestControl.binding.axisPair,
+                    sourceLabel = latestControl.label,
+                    rawX = 0f,
+                    rawY = 0f,
+                    deadzone = latestControl.deadzone,
+                    sensitivity = latestControl.sensitivity,
+                    active = false
                 )
             }
-            drawCircle(
-                color = Color(0xFF1A2434).copy(alpha = 0.92f),
-                radius = thumbRadiusPx,
-                center = puckCenter
-            )
-            drawCircle(
-                color = accentColor.copy(alpha = if (isActive) 0.45f else 0.24f),
-                radius = thumbRadiusPx,
-                center = puckCenter
-            )
-            drawCircle(
-                color = accentColor,
-                radius = thumbRadiusPx,
-                center = puckCenter,
-                style = Stroke(width = 2.dp.toPx())
-            )
         }
+    }
 
-        if (control.label.isNotBlank()) {
-            Text(
-                text = control.label,
-                color = Color(0xFFF0F4FA).copy(alpha = 0.85f),
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootOrigin = it.positionInRoot() },
+        contentAlignment = Alignment.Center
+    ) {
+        val baseDiameterDp = minOf(maxWidth, maxHeight)
+        val radiusPx = with(density) { (baseDiameterDp / 2f).toPx() }
+        val thumbRadiusPx = radiusPx * 0.36f
+        val thumbDiameterDp = baseDiameterDp * 0.36f
+        val maxTravel = (radiusPx - thumbRadiusPx).coerceAtLeast(12f)
+        val engaged = isActive || isAutoSprintLocked
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (!isEditMode) {
+                        Modifier.pointerInput(
+                            control.id,
+                            control.deadzone,
+                            control.sensitivity,
+                            control.floatingAnalogEnabled,
+                            control.autoSprintEnabled,
+                            control.autoSprintBonusBinding,
+                            maxTravel
+                        ) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val pointerId = down.id
+                                down.consume()
+
+                                // If Auto-Sprint Lock was active, touching the stick unlocks it cleanly
+                                if (isAutoSprintLocked) {
+                                    isAutoSprintLocked = false
+                                    latestControl.autoSprintBonusBinding?.let { bonus ->
+                                        InputBridge.releaseControl("${latestControl.id}_autosprint", "Auto-Sprint", bonus)
+                                    }
+                                }
+
+                                isActive = true
+                                isHoveringSprintLock = false
+                                InputBridge.beginOverlayTouch()
+                                InputBridge.emitTouchVisualizerRipple(
+                                    xPx = rootOrigin.x + down.position.x,
+                                    yPx = rootOrigin.y + down.position.y,
+                                    accentHex = latestControl.accent.hex,
+                                    label = latestControl.label.ifBlank { "STICK" }
+                                )
+                                SystemIntegrations.performKeyHaptic(
+                                    view = view,
+                                    vibrationMode = latestVibration,
+                                    controlEnabled = latestControl.hapticOnPress
+                                )
+
+                                val boxCenter = Offset(size.width / 2f, size.height / 2f)
+                                val anchor = if (latestControl.floatingAnalogEnabled) {
+                                    val maxAnchorX = ((size.width / 2f) - radiusPx * 0.35f).coerceAtLeast(0f)
+                                    val maxAnchorY = ((size.height / 2f) - radiusPx * 0.35f).coerceAtLeast(0f)
+                                    val ax = (down.position.x - boxCenter.x).coerceIn(-maxAnchorX, maxAnchorX)
+                                    val ay = (down.position.y - boxCenter.y).coerceIn(-maxAnchorY, maxAnchorY)
+                                    floatingAnchorX = ax
+                                    floatingAnchorY = ay
+                                    Offset(boxCenter.x + ax, boxCenter.y + ay)
+                                } else {
+                                    floatingAnchorX = 0f
+                                    floatingAnchorY = 0f
+                                    boxCenter
+                                }
+
+                                fun updateFromPos(pos: Offset) {
+                                    val dx = pos.x - anchor.x
+                                    val dy = pos.y - anchor.y
+                                    val dist = hypot(dx, dy)
+                                    val clamped = dist.coerceAtMost(maxTravel)
+                                    val angle = kotlin.math.atan2(dy, dx)
+                                    val normX = if (maxTravel > 0f) (clamped * cos(angle)) / maxTravel else 0f
+                                    val normY = if (maxTravel > 0f) (clamped * sin(angle)) / maxTravel else 0f
+                                    stickX = normX
+                                    stickY = normY
+
+                                    if (latestControl.autoSprintEnabled) {
+                                        val nowHoverLock = dy < -(maxTravel * 1.16f) && kotlin.math.abs(dx) < (maxTravel * 0.72f)
+                                        if (nowHoverLock != isHoveringSprintLock) {
+                                            isHoveringSprintLock = nowHoverLock
+                                            if (nowHoverLock) {
+                                                SystemIntegrations.performKeyHaptic(
+                                                    view = view,
+                                                    vibrationMode = latestVibration,
+                                                    controlEnabled = latestControl.hapticOnPress
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    InputBridge.updateAnalogStick(
+                                        axisPair = latestControl.binding.axisPair,
+                                        sourceLabel = latestControl.label,
+                                        rawX = normX,
+                                        rawY = normY,
+                                        deadzone = latestControl.deadzone,
+                                        sensitivity = latestControl.sensitivity,
+                                        active = true
+                                    )
+                                }
+
+                                if (!latestControl.floatingAnalogEnabled) {
+                                    updateFromPos(down.position)
+                                } else {
+                                    stickX = 0f
+                                    stickY = 0f
+                                }
+
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val pointer = event.changes.firstOrNull { it.id == pointerId }
+                                        if (pointer == null || !pointer.pressed) {
+                                            break
+                                        }
+                                        pointer.consume()
+                                        updateFromPos(pointer.position)
+                                    }
+                                } finally {
+                                    val shouldLockSprint = latestControl.autoSprintEnabled && isHoveringSprintLock
+                                    isActive = false
+                                    isHoveringSprintLock = false
+                                    if (shouldLockSprint) {
+                                        isAutoSprintLocked = true
+                                        stickX = 0f
+                                        stickY = -1f
+                                        InputBridge.updateAnalogStick(
+                                            axisPair = latestControl.binding.axisPair,
+                                            sourceLabel = latestControl.label,
+                                            rawX = 0f,
+                                            rawY = -1f,
+                                            deadzone = latestControl.deadzone,
+                                            sensitivity = latestControl.sensitivity,
+                                            active = true
+                                        )
+                                        latestControl.autoSprintBonusBinding?.let { bonus ->
+                                            InputBridge.pressControl(
+                                                "${latestControl.id}_autosprint",
+                                                "Auto-Sprint",
+                                                bonus
+                                            )
+                                        }
+                                        InputBridge.emitVisualizerKeyEvent("AUTO-SPRINT LOCK", latestControl.accent.hex)
+                                    } else {
+                                        stickX = 0f
+                                        stickY = 0f
+                                        floatingAnchorX = 0f
+                                        floatingAnchorY = 0f
+                                        InputBridge.updateAnalogStick(
+                                            axisPair = latestControl.binding.axisPair,
+                                            sourceLabel = latestControl.label,
+                                            rawX = 0f,
+                                            rawY = 0f,
+                                            deadzone = latestControl.deadzone,
+                                            sensitivity = latestControl.sensitivity,
+                                            active = false
+                                        )
+                                    }
+                                    InputBridge.endOverlayTouch()
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 6.dp)
-            )
+                    .offset {
+                        IntOffset(
+                            x = floatingAnchorX.roundToInt(),
+                            y = floatingAnchorY.roundToInt()
+                        )
+                    }
+                    .size(baseDiameterDp)
+                    .alpha(if (control.floatingAnalogEnabled && !engaged && !isEditMode) 0.45f else 1f),
+                contentAlignment = Alignment.Center
+            ) {
+                // Layer 1: Custom analog background image (if enabled and uploaded)
+                if (control.showBackground && customBgBitmap != null) {
+                    Image(
+                        bitmap = customBgBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(1.dp)
+                            .clip(CircleShape)
+                            .alpha(bgOpacity)
+                    )
+                }
+
+                // Layer 2: Vector background fill, guides, and vector outer stroke (when no custom stroke PNG)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val baseStrokePx = baseStrokeDp.dp.toPx()
+                    val strokePx = if (engaged) (baseStrokePx + 1.0.dp.toPx()) else baseStrokePx
+                    val outerR = (size.minDimension / 2f) - (strokePx * 0.5f).coerceAtLeast(1.dp.toPx())
+
+                    if (control.showBackground) {
+                        if (customBgBitmap == null) {
+                            drawCircle(
+                                color = resolvedBgColor.copy(alpha = 0.62f),
+                                radius = outerR
+                            )
+                            drawCircle(
+                                color = resolvedStrokeColor.copy(alpha = 0.22f),
+                                radius = outerR * control.deadzone.coerceIn(0.05f, 0.45f),
+                                style = Stroke(width = 1.dp.toPx())
+                            )
+                            drawLine(
+                                color = resolvedStrokeColor.copy(alpha = 0.16f),
+                                start = Offset(center.x - outerR * 0.7f, center.y),
+                                end = Offset(center.x + outerR * 0.7f, center.y),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                            drawLine(
+                                color = resolvedStrokeColor.copy(alpha = 0.16f),
+                                start = Offset(center.x, center.y - outerR * 0.7f),
+                                end = Offset(center.x, center.y + outerR * 0.7f),
+                                strokeWidth = 1.dp.toPx()
+                            )
+                        } else if (engaged) {
+                            drawCircle(
+                                color = resolvedStrokeColor.copy(alpha = 0.12f),
+                                radius = outerR
+                            )
+                        }
+                    }
+
+                    if (control.showStroke && customStrokeBitmap == null) {
+                        drawCircle(
+                            color = resolvedStrokeColor.copy(alpha = if (engaged || isSelected) 0.90f else 0.55f),
+                            radius = outerR,
+                            style = Stroke(width = strokePx)
+                        )
+                    }
+                }
+
+                // Layer 3: Custom outer ring / stroke frame image (if enabled and uploaded)
+                if (control.showStroke && customStrokeBitmap != null) {
+                    Image(
+                        bitmap = customStrokeBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(strokeOpacity)
+                    )
+                }
+
+                // Layer 4: Draggable thumbstick puck (supports dedicated pressed-state thumbstick artwork)
+                val activeThumbBitmap = if (engaged && customPressedThumbBitmap != null) {
+                    customPressedThumbBitmap
+                } else {
+                    customThumbBitmap
+                }
+                if (activeThumbBitmap != null) {
+                    val activeBoost = if (engaged) 1.06f else 1.0f
+                    Image(
+                        bitmap = activeThumbBitmap,
+                        contentDescription = if (control.label.isNotBlank()) "${control.label} thumbstick" else "Analog thumbstick",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    x = (stickX * maxTravel).roundToInt(),
+                                    y = (stickY * maxTravel).roundToInt()
+                                )
+                            }
+                            .size(thumbDiameterDp * thumbScale)
+                            .clip(CircleShape)
+                            .graphicsLayer {
+                                scaleX = activeBoost
+                                scaleY = activeBoost
+                                alpha = thumbOpacity
+                            }
+                    )
+                } else {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val puckCenter = Offset(
+                            x = center.x + stickX * maxTravel,
+                            y = center.y + stickY * maxTravel
+                        )
+                        if (engaged) {
+                            drawLine(
+                                color = resolvedStrokeColor.copy(alpha = 0.65f),
+                                start = center,
+                                end = puckCenter,
+                                strokeWidth = 2.dp.toPx()
+                            )
+                        }
+                        drawCircle(
+                            color = Color(0xFF1A2434).copy(alpha = 0.92f),
+                            radius = thumbRadiusPx,
+                            center = puckCenter
+                        )
+                        drawCircle(
+                            color = resolvedStrokeColor.copy(alpha = if (engaged) 0.45f else 0.24f),
+                            radius = thumbRadiusPx,
+                            center = puckCenter
+                        )
+                        drawCircle(
+                            color = resolvedStrokeColor,
+                            radius = thumbRadiusPx,
+                            center = puckCenter,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                }
+
+                // Auto-Sprint Lock indicator pill above the stick when pushing upward or locked
+                val showAutoSprintPill = control.autoSprintEnabled &&
+                    !isEditMode &&
+                    (isAutoSprintLocked || (isActive && stickY < -0.58f))
+                if (showAutoSprintPill) {
+                    val lockHighlighted = isHoveringSprintLock || isAutoSprintLocked
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = (-28).dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (lockHighlighted) Color(0xFF8CE000) else Color(0xD80A101A)
+                            )
+                            .border(
+                                width = 1.4.dp,
+                                color = if (lockHighlighted) Color.White else accentColor,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (isAutoSprintLocked) "SPRINT LOCKED" else "▲ LOCK SPRINT",
+                            color = if (lockHighlighted) Color(0xFF070B10) else Color.White,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 9.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Layer 5: Optional label (hidden when blank for clean custom artwork)
+                if (control.label.isNotBlank()) {
+                    Text(
+                        text = control.label,
+                        color = Color(0xFFF0F4FA).copy(alpha = 0.88f),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 6.dp)
+                            .then(
+                                if (customBgBitmap != null || activeThumbBitmap != null) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xA6080C12))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    )
+                }
+
+                if (isEditMode && isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF8CE000))
+                    )
+                }
+            }
         }
     }
 }

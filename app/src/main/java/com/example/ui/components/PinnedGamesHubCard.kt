@@ -92,6 +92,8 @@ import com.example.model.ControllerProfile
 import com.example.model.CustomAssetStorage
 import com.example.model.GameFilterState
 import com.example.model.GfnRegionPreset
+import androidx.compose.material.icons.filled.Palette
+import com.example.model.ButtonThemePreset
 import com.example.model.PinnedGame
 import com.example.model.PinnedGamePlatform
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -104,10 +106,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+val LocalAvailableButtonThemes = androidx.compose.runtime.compositionLocalOf<List<ButtonThemePreset>> { emptyList() }
+
 /**
  * Cockpit "Pinned Games" Quick-Launch Hub.
  * Each pinned game automatically switches to its linked Control Layout,
- * Freestyle Filter slot, and Region Bypass, then directly launches GeForce NOW,
+ * Button Theme, Freestyle Filter slot, and Region Bypass, then directly launches GeForce NOW,
  * Xbox Cloud (xCloud), or Steam Link.
  */
 @Composable
@@ -117,6 +121,7 @@ fun PinnedGamesHubCard(
     activeProfileId: String? = null,
     filterState: GameFilterState,
     defaultRegion: GfnRegionPreset,
+    buttonThemes: List<ButtonThemePreset> = LocalAvailableButtonThemes.current,
     onLaunchPinnedGame: (PinnedGame) -> Unit,
     onSavePinnedGame: (PinnedGame) -> Unit,
     onDeletePinnedGame: (String) -> Unit,
@@ -229,6 +234,7 @@ fun PinnedGamesHubCard(
                 ) {
                     items(pinnedGames, key = { it.id }) { game ->
                         val linkedProfile = profiles.firstOrNull { it.id == game.profileId }
+                        val linkedThemeName = buttonThemes.firstOrNull { it.id == game.buttonThemeId }?.name
                         val filterLabel = when (game.filterSlot) {
                             in 1..3 -> filterState.styles.getOrNull(game.filterSlot - 1)?.name
                                 ?: "Style ${game.filterSlot}"
@@ -238,6 +244,7 @@ fun PinnedGamesHubCard(
                             game = game,
                             profileName = linkedProfile?.name ?: "Default Layout",
                             filterLabel = filterLabel,
+                            buttonThemeName = linkedThemeName,
                             onPlay = { onLaunchPinnedGame(game) },
                             onEdit = { editingGame = game }
                         )
@@ -253,6 +260,7 @@ fun PinnedGamesHubCard(
             profiles = profiles,
             filterState = filterState,
             defaultRegion = defaultRegion,
+            buttonThemes = buttonThemes,
             onDismiss = { showCreateDialog = false },
             onSave = { saved ->
                 onSavePinnedGame(saved)
@@ -268,6 +276,7 @@ fun PinnedGamesHubCard(
             profiles = profiles,
             filterState = filterState,
             defaultRegion = defaultRegion,
+            buttonThemes = buttonThemes,
             onDismiss = { editingGame = null },
             onSave = { saved ->
                 onSavePinnedGame(saved)
@@ -299,6 +308,7 @@ private fun PinnedGameCardItem(
     game: PinnedGame,
     profileName: String,
     filterLabel: String,
+    buttonThemeName: String? = null,
     onPlay: () -> Unit,
     onEdit: () -> Unit
 ) {
@@ -441,6 +451,13 @@ private fun PinnedGameCardItem(
                         text = profileName,
                         tint = accent
                     )
+                    if (!buttonThemeName.isNullOrBlank()) {
+                        PinnedSpecRow(
+                            icon = Icons.Default.Palette,
+                            text = "Theme: $buttonThemeName",
+                            tint = Color(0xFFB388FF)
+                        )
+                    }
                     if (game.platform != PinnedGamePlatform.STEAM_LINK) {
                         PinnedSpecRow(
                             icon = Icons.Default.FilterVintage,
@@ -533,6 +550,7 @@ fun PinnedGameEditorDialog(
     profiles: List<ControllerProfile>,
     filterState: GameFilterState,
     defaultRegion: GfnRegionPreset,
+    buttonThemes: List<ButtonThemePreset> = LocalAvailableButtonThemes.current,
     onDismiss: () -> Unit,
     onSave: (PinnedGame) -> Unit,
     onDelete: (() -> Unit)?
@@ -560,6 +578,7 @@ fun PinnedGameEditorDialog(
     var selectedProfileId by remember {
         mutableStateOf(existing?.profileId ?: profiles.firstOrNull { it.isActive }?.id ?: profiles.firstOrNull()?.id.orEmpty())
     }
+    var selectedButtonThemeId by remember { mutableStateOf(existing?.buttonThemeId ?: "") }
     var selectedFilterSlot by remember { mutableIntStateOf(existing?.filterSlot ?: filterState.activeSlot) }
     var selectedRegion by remember { mutableStateOf(existing?.regionPreset ?: defaultRegion) }
     var selectedAccentHex by remember { mutableLongStateOf(existing?.accentHex ?: selectedPlatform.accentHex) }
@@ -1121,6 +1140,33 @@ fun PinnedGameEditorDialog(
                         }
                     }
 
+                    // Auto-Load Button Theme selector (Game Bundle: Layout + Filter + Theme)
+                    if (buttonThemes.isNotEmpty()) {
+                        Text(
+                            text = "AUTO-LOAD BUTTON THEME",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedButtonThemeId.isBlank(),
+                                onClick = { selectedButtonThemeId = "" },
+                                label = { Text("Keep Current", fontSize = 11.sp) }
+                            )
+                            buttonThemes.forEach { theme ->
+                                FilterChip(
+                                    selected = selectedButtonThemeId == theme.id,
+                                    onClick = { selectedButtonThemeId = theme.id },
+                                    label = { Text(theme.name, fontSize = 11.sp, maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
+
                     // Freestyle filter & Region (shown for Web Play platforms)
                     if (selectedPlatform != PinnedGamePlatform.STEAM_LINK) {
                         Text(
@@ -1196,7 +1242,8 @@ fun PinnedGameEditorDialog(
                                     coverImageUrl = selectedCoverUrl,
                                     logoImageUrl = selectedLogoUrl,
                                     customLogoPath = customLogoPath,
-                                    customBannerPath = customBannerPath
+                                    customBannerPath = customBannerPath,
+                                    buttonThemeId = selectedButtonThemeId
                                 )
                             )
                         }

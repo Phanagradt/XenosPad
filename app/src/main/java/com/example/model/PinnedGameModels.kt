@@ -52,7 +52,8 @@ data class PinnedGame(
     val coverImageUrl: String = "",
     val logoImageUrl: String = "",
     val customLogoPath: String = "",
-    val customBannerPath: String = ""
+    val customBannerPath: String = "",
+    val buttonThemeId: String = ""
 ) {
     fun normalizedLaunchUrl(): String? {
         val trimmed = customLaunchUrl.trim()

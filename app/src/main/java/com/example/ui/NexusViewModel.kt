@@ -424,6 +424,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             prefsRepo.settingsFlow.collect { s ->
                 _hasLoadedSettings.value = true
                 InputBridge.setTargetMode(s.targetMode)
+                InputBridge.setTouchVisualizerEnabled(s.touchVisualizerEnabled)
                 CaptureBridge.setReplayDurationSec(s.instantReplayDurationSec)
                 CaptureBridge.setRecordingResolution(s.recordingResolution)
                 CaptureBridge.setRecordingFps(s.recordingFps)
@@ -709,6 +710,39 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         _shareCodeState.value = ShareCodeUiState.Idle
     }
 
+    fun importUniversalShareCode(rawInput: String) {
+        com.example.util.PresetShareCodec.parseAnyImport(rawInput)
+            .onSuccess { parsed ->
+                when (parsed) {
+                    is com.example.util.ParsedShareImport.LayoutCode -> {
+                        importProfileByShareCode(parsed.shareCode)
+                    }
+                    is com.example.util.ParsedShareImport.FilterPreset -> {
+                        val currentSlot = settings.value.gameFilter.activeSlot
+                        val targetSlot = if (currentSlot in 1..3) currentSlot else 1
+                        val imported = parsed.style.copy(slot = targetSlot)
+                        GameFilterBridge.updateLiveStyle(imported)
+                        GameFilterBridge.selectLiveSlot(targetSlot)
+                        viewModelScope.launch {
+                            prefsRepo.updateFilterStyle(imported)
+                            prefsRepo.setActiveFilterSlot(targetSlot)
+                        }
+                        _snackbarMessage.value = "Imported Visual Filter \"${imported.name}\" into Style Slot $targetSlot"
+                    }
+                    is com.example.util.ParsedShareImport.ButtonTheme -> {
+                        viewModelScope.launch {
+                            themeLocalStore.upsertTheme(parsed.theme)
+                            themeLocalStore.setActiveThemeId(parsed.theme.id)
+                        }
+                        _snackbarMessage.value = "Imported Button Theme \"${parsed.theme.name}\" and set active"
+                    }
+                }
+            }
+            .onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Invalid XenosPad share code"
+            }
+    }
+
     private fun pushProfileToCloudIfSignedIn(profile: ControllerProfile) {
         if (_cloudUser.value == null) return
         viewModelScope.launch {
@@ -821,6 +855,8 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyCustomButtonImage(controlId: String, imageUri: Uri) {
         viewModelScope.launch {
+            val isAnalog = _editorState.value.profile?.controls
+                ?.firstOrNull { it.id == controlId }?.controlType == ControlType.ANALOG_STICK
             ButtonImageCodec.encodeUriToBase64(getApplication(), imageUri, cropSquare = true)
                 .onSuccess { encoded ->
                     mutateEditorProfile(selectId = controlId) { current ->
@@ -830,7 +866,11 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         )
                     }
-                    _snackbarMessage.value = "Custom button image applied — tap Save to keep"
+                    _snackbarMessage.value = if (isAnalog) {
+                        "Custom analog thumbstick image applied — tap Save to keep"
+                    } else {
+                        "Custom button image applied — tap Save to keep"
+                    }
                 }
                 .onFailure { err ->
                     _snackbarMessage.value = "Failed to load image: ${err.localizedMessage ?: "Unsupported file"}"
@@ -838,14 +878,41 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun applyCustomButtonPressedImage(controlId: String, imageUri: Uri) {
+        viewModelScope.launch {
+            val isAnalog = _editorState.value.profile?.controls
+                ?.firstOrNull { it.id == controlId }?.controlType == ControlType.ANALOG_STICK
+            ButtonImageCodec.encodeUriToBase64(getApplication(), imageUri, cropSquare = true)
+                .onSuccess { encoded ->
+                    mutateEditorProfile(selectId = controlId) { current ->
+                        current.copy(
+                            controls = current.controls.map { ctrl ->
+                                if (ctrl.id == controlId) ctrl.copy(customPressedImageBase64 = encoded) else ctrl
+                            }
+                        )
+                    }
+                    _snackbarMessage.value = if (isAnalog) {
+                        "Pressed thumbstick image applied — tap Save to keep"
+                    } else {
+                        "Pressed-state button image applied — tap Save to keep"
+                    }
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = "Failed to load pressed image: ${err.localizedMessage ?: "Unsupported file"}"
+                }
+        }
+    }
+
     fun applyCustomButtonBackground(controlId: String, imageUri: Uri) {
         viewModelScope.launch {
+            val isAnalog = _editorState.value.profile?.controls
+                ?.firstOrNull { it.id == controlId }?.controlType == ControlType.ANALOG_STICK
             ButtonImageCodec.encodeUriToBase64(
                 context = getApplication(),
                 uri = imageUri,
-                cropSquare = false,
-                maxDimPx = 144,
-                maxEncodedBytes = 32_000
+                cropSquare = isAnalog,
+                maxDimPx = if (isAnalog) 192 else 144,
+                maxEncodedBytes = if (isAnalog) 38_000 else 32_000
             ).onSuccess { encoded ->
                 mutateEditorProfile(selectId = controlId) { current ->
                     current.copy(
@@ -858,7 +925,11 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     )
                 }
-                _snackbarMessage.value = "Custom button background applied"
+                _snackbarMessage.value = if (isAnalog) {
+                    "Custom analog background applied"
+                } else {
+                    "Custom button background applied"
+                }
             }.onFailure { err ->
                 _snackbarMessage.value = "Failed to load background: ${err.localizedMessage ?: "Unsupported file"}"
             }
@@ -867,12 +938,14 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyCustomButtonStroke(controlId: String, imageUri: Uri) {
         viewModelScope.launch {
+            val isAnalog = _editorState.value.profile?.controls
+                ?.firstOrNull { it.id == controlId }?.controlType == ControlType.ANALOG_STICK
             ButtonImageCodec.encodeUriToBase64(
                 context = getApplication(),
                 uri = imageUri,
                 cropSquare = false,
-                maxDimPx = 144,
-                maxEncodedBytes = 32_000
+                maxDimPx = if (isAnalog) 192 else 144,
+                maxEncodedBytes = if (isAnalog) 38_000 else 32_000
             ).onSuccess { encoded ->
                 mutateEditorProfile(selectId = controlId) { current ->
                     current.copy(
@@ -885,7 +958,11 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     )
                 }
-                _snackbarMessage.value = "Custom button stroke frame applied"
+                _snackbarMessage.value = if (isAnalog) {
+                    "Custom analog ring image applied"
+                } else {
+                    "Custom button stroke frame applied"
+                }
             }.onFailure { err ->
                 _snackbarMessage.value = "Failed to load stroke frame: ${err.localizedMessage ?: "Unsupported file"}"
             }
@@ -922,6 +999,10 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         scheduleCloudAppearancePush()
     }
     fun setShowTelemetryOverlay(show: Boolean) = viewModelScope.launch { prefsRepo.setShowTelemetryOverlay(show) }
+    fun setTouchVisualizerEnabled(enabled: Boolean) {
+        InputBridge.setTouchVisualizerEnabled(enabled)
+        viewModelScope.launch { prefsRepo.setTouchVisualizerEnabled(enabled) }
+    }
     fun setAutoLaunchGeForceNow(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAutoLaunchGeForceNow(enabled) }
     fun setFloatingKeyboardDefault(enabled: Boolean) = viewModelScope.launch { prefsRepo.setFloatingKeyboardDefault(enabled) }
     fun setAppLanguage(language: AppLanguage) = viewModelScope.launch { prefsRepo.setAppLanguage(language) }
@@ -985,6 +1066,22 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (game.profileId.isNotBlank()) {
                 profileRepo.setActiveProfile(game.profileId)
+            }
+            if (game.buttonThemeId.isNotBlank()) {
+                val matchedTheme = themeLocalStore.localThemes.value.firstOrNull { it.id == game.buttonThemeId }
+                if (matchedTheme != null) {
+                    themeLocalStore.setActiveThemeId(matchedTheme.id)
+                    val targetProfileId = game.profileId.ifBlank { activeProfile.value?.id.orEmpty() }
+                    val targetProfile = profiles.value.firstOrNull { it.id == targetProfileId }
+                    if (targetProfile != null) {
+                        val themedProfile = targetProfile.copy(
+                            controls = targetProfile.controls.map { ctrl ->
+                                if (ctrl.controlType == ControlType.INVISIBLE_TOUCHPAD) ctrl else matchedTheme.applyToControl(ctrl)
+                            }
+                        )
+                        profileRepo.saveProfile(themedProfile)
+                    }
+                }
             }
             val safeSlot = game.filterSlot.coerceIn(0, 3)
             GameFilterBridge.selectLiveSlot(safeSlot)

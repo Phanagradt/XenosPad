@@ -164,6 +164,77 @@ object InputBridge {
     private val _visibleLayerIds = MutableStateFlow<Set<String>>(emptySet())
     val visibleLayerIds: StateFlow<Set<String>> = _visibleLayerIds.asStateFlow()
 
+    data class TouchVisualizerRipple(
+        val id: Long,
+        val xPx: Float,
+        val yPx: Float,
+        val accentHex: Long,
+        val label: String,
+        val timestampMs: Long
+    )
+
+    data class VisualizerKeyPill(
+        val id: Long,
+        val label: String,
+        val accentHex: Long,
+        val timestampMs: Long
+    )
+
+    private val _touchVisualizerEnabled = MutableStateFlow(false)
+    val touchVisualizerEnabled: StateFlow<Boolean> = _touchVisualizerEnabled.asStateFlow()
+
+    private val _visualizerRipples = MutableStateFlow<List<TouchVisualizerRipple>>(emptyList())
+    val visualizerRipples: StateFlow<List<TouchVisualizerRipple>> = _visualizerRipples.asStateFlow()
+
+    private val _visualizerKeyPills = MutableStateFlow<List<VisualizerKeyPill>>(emptyList())
+    val visualizerKeyPills: StateFlow<List<VisualizerKeyPill>> = _visualizerKeyPills.asStateFlow()
+
+    fun setTouchVisualizerEnabled(enabled: Boolean) {
+        _touchVisualizerEnabled.value = enabled
+        if (!enabled) {
+            _visualizerRipples.value = emptyList()
+            _visualizerKeyPills.value = emptyList()
+        }
+    }
+
+    fun emitTouchVisualizerRipple(
+        xPx: Float,
+        yPx: Float,
+        accentHex: Long = 0xFF8CE000L,
+        label: String = ""
+    ) {
+        if (!_touchVisualizerEnabled.value) return
+        val now = System.currentTimeMillis()
+        val ripple = TouchVisualizerRipple(
+            id = eventIdGen.getAndIncrement(),
+            xPx = xPx,
+            yPx = yPx,
+            accentHex = accentHex,
+            label = label,
+            timestampMs = now
+        )
+        _visualizerRipples.update { list ->
+            (list.filter { now - it.timestampMs < 900L } + ripple).takeLast(14)
+        }
+        if (label.isNotBlank()) {
+            emitVisualizerKeyEvent(label, accentHex)
+        }
+    }
+
+    fun emitVisualizerKeyEvent(label: String, accentHex: Long = 0xFF00E5FFL) {
+        if (!_touchVisualizerEnabled.value || label.isBlank()) return
+        val now = System.currentTimeMillis()
+        val pill = VisualizerKeyPill(
+            id = eventIdGen.getAndIncrement(),
+            label = label.take(14),
+            accentHex = accentHex,
+            timestampMs = now
+        )
+        _visualizerKeyPills.update { list ->
+            (list.filter { now - it.timestampMs < 2400L } + pill).takeLast(6)
+        }
+    }
+
     private sealed interface PendingPointerAction {
         data object LeftTap : PendingPointerAction
         data object RightTap : PendingPointerAction
@@ -314,6 +385,7 @@ object InputBridge {
             _isAdsActive.value = activeAdsControlIds.isNotEmpty()
         }
         dispatchBindingAction(sourceLabel, binding, isDown = true)
+        emitVisualizerKeyEvent(sourceLabel.ifBlank { binding.codeLabel })
     }
 
     fun releaseControl(controlId: String, sourceLabel: String, binding: InputBinding) {
@@ -324,7 +396,67 @@ object InputBridge {
         dispatchBindingAction(sourceLabel, binding, isDown = false)
     }
 
-    fun toggleControl(controlId: String, sourceLabel: String, binding: InputBinding): Boolean {
+    fun pressControlWithCombos(
+        controlId: String,
+        sourceLabel: String,
+        primary: InputBinding,
+        extraBindings: List<InputBinding>
+    ) {
+        pressControl(controlId, sourceLabel, primary)
+        extraBindings.forEach { extra ->
+            dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = true)
+        }
+        if (extraBindings.isNotEmpty()) {
+            val comboTag = (listOf(primary.codeLabel) + extraBindings.map { it.codeLabel }).joinToString("+")
+            emitVisualizerKeyEvent(comboTag, 0xFFB388FFL)
+        }
+    }
+
+    fun releaseControlWithCombos(
+        controlId: String,
+        sourceLabel: String,
+        primary: InputBinding,
+        extraBindings: List<InputBinding>
+    ) {
+        extraBindings.asReversed().forEach { extra ->
+            dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = false)
+        }
+        releaseControl(controlId, sourceLabel, primary)
+    }
+
+    fun pulseBinding(
+        sourceLabel: String,
+        binding: InputBinding,
+        extraBindings: List<InputBinding> = emptyList(),
+        pulseMs: Long = 75L,
+        accentHex: Long = 0xFF00E5FFL
+    ) {
+        val safeMs = pulseMs.coerceIn(30L, 260L)
+        val displayLabel = if (extraBindings.isEmpty()) {
+            sourceLabel.ifBlank { binding.codeLabel }
+        } else {
+            (listOf(binding.codeLabel) + extraBindings.map { it.codeLabel }).joinToString("+")
+        }
+        emitVisualizerKeyEvent(displayLabel, accentHex)
+        releaseFireScope.launch {
+            dispatchBindingAction(sourceLabel, binding, isDown = true)
+            extraBindings.forEach { extra ->
+                dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = true)
+            }
+            delay(safeMs)
+            extraBindings.asReversed().forEach { extra ->
+                dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = false)
+            }
+            dispatchBindingAction(sourceLabel, binding, isDown = false)
+        }
+    }
+
+    fun toggleControl(
+        controlId: String,
+        sourceLabel: String,
+        binding: InputBinding,
+        extraBindings: List<InputBinding> = emptyList()
+    ): Boolean {
         val willBeActive = controlId !in _toggledControlIds.value
         _toggledControlIds.update { current ->
             if (willBeActive) current + controlId else current - controlId
@@ -335,18 +467,36 @@ object InputBridge {
                 activeAdsControlIds += controlId
                 _isAdsActive.value = activeAdsControlIds.isNotEmpty()
             }
+            emitVisualizerKeyEvent(sourceLabel.ifBlank { binding.codeLabel })
         } else {
             _pressedControlIds.update { it - controlId }
             if (activeAdsControlIds.remove(controlId)) {
                 _isAdsActive.value = activeAdsControlIds.isNotEmpty()
             }
         }
-        dispatchBindingAction(sourceLabel, binding, isDown = willBeActive)
+        if (willBeActive) {
+            dispatchBindingAction(sourceLabel, binding, isDown = true)
+            extraBindings.forEach { extra ->
+                dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = true)
+            }
+        } else {
+            extraBindings.asReversed().forEach { extra ->
+                dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = false)
+            }
+            dispatchBindingAction(sourceLabel, binding, isDown = false)
+        }
         return willBeActive
     }
 
-    fun pulseTurbo(sourceLabel: String, binding: InputBinding) {
+    fun pulseTurbo(
+        sourceLabel: String,
+        binding: InputBinding,
+        extraBindings: List<InputBinding> = emptyList()
+    ) {
         dispatchBindingAction(sourceLabel, binding, isDown = true, actionOverride = "TURBO_HIT")
+        extraBindings.forEach { extra ->
+            dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = true, actionOverride = "TURBO_HIT")
+        }
         val web = webInputSink
         if (binding.domain == BindingDomain.MOUSE) {
             if (web != null) {
@@ -364,6 +514,9 @@ object InputBridge {
             }
         } else {
             sendKeyToSink(binding.primaryKeyCode, KeyEvent.ACTION_UP, 0, binding.domain)
+        }
+        extraBindings.asReversed().forEach { extra ->
+            dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = false)
         }
     }
 

@@ -24,7 +24,8 @@ enum class ControlType(val displayName: String) {
     WASD_CLUSTER("WASD Pad"),
     SHOULDER_PADDLE("Shoulder Paddle"),
     CANCEL_AIM("Cancel"),
-    LAYER_TOGGLE("Layer Switch")
+    LAYER_TOGGLE("Layer Switch"),
+    RADIAL_WHEEL("Radial Wheel")
 }
 
 enum class ControlShape(val displayName: String) {
@@ -135,6 +136,13 @@ data class InputBinding(
 )
 
 @JsonClass(generateAdapter = true)
+data class RadialWheelSlot(
+    val label: String,
+    val binding: InputBinding,
+    val customImageBase64: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class VirtualControl(
     val id: String,
     val label: String,
@@ -159,6 +167,7 @@ data class VirtualControl(
     val dragAimSensitivity: Float = 1.4f,
     val dragAimInvertY: Boolean = false,
     val customImageBase64: String? = null,
+    val customPressedImageBase64: String? = null,
     val widthScale: Float = 1.0f,
     val heightScale: Float = 1.0f,
     val customImageScale: Float = 1.0f,
@@ -178,6 +187,14 @@ data class VirtualControl(
     val layerToggleTargetId: String? = null,
     val layerToggleFallbackId: String? = null,
     val keepSwitchVisible: Boolean = true,
+    val floatingAnalogEnabled: Boolean = false,
+    val autoSprintEnabled: Boolean = false,
+    val autoSprintBonusBinding: InputBinding? = null,
+    val holdBinding: InputBinding? = null,
+    val doubleTapBinding: InputBinding? = null,
+    val dualActionHoldMs: Int = 260,
+    val comboExtraBindings: List<InputBinding> = emptyList(),
+    val radialSlots: List<RadialWheelSlot> = emptyList(),
     val binding: InputBinding
 )
 

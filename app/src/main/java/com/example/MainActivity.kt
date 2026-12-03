@@ -157,6 +157,8 @@ class MainActivity : ComponentActivity() {
 
     private var visualsInitialTab by mutableIntStateOf(0)
     private var openVisualsTrigger by mutableIntStateOf(0)
+    private var pendingDeepLinkCode by mutableStateOf<String?>(null)
+    private var deepLinkTrigger by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -165,11 +167,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: NexusViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val localButtonThemes by viewModel.localButtonThemes.collectAsStateWithLifecycle()
             val localizedStrings = remember(settings.appLanguage) {
                 AppLocalization.stringsFor(settings.appLanguage)
             }
 
-            CompositionLocalProvider(LocalNexusStrings provides localizedStrings) {
+            CompositionLocalProvider(
+                LocalNexusStrings provides localizedStrings,
+                com.example.ui.components.LocalAvailableButtonThemes provides localButtonThemes
+            ) {
                 NexusPadTheme(
                     darkTheme = settings.darkTheme,
                     colorSchemeConfig = settings.colorScheme,
@@ -182,7 +188,10 @@ class MainActivity : ComponentActivity() {
                         activity = this@MainActivity,
                         viewModel = viewModel,
                         visualsInitialSection = visualsInitialTab,
-                        openVisualsTrigger = openVisualsTrigger
+                        openVisualsTrigger = openVisualsTrigger,
+                        pendingDeepLinkCode = pendingDeepLinkCode,
+                        deepLinkTrigger = deepLinkTrigger,
+                        onConsumeDeepLink = { pendingDeepLinkCode = null }
                     )
                 }
             }
@@ -207,6 +216,12 @@ class MainActivity : ComponentActivity() {
                 openVisualsTrigger++
                 intent.removeExtra(OverlayControllerService.EXTRA_VISUALS_TAB)
             }
+        }
+        val deepLinkCode = com.example.util.PresetShareCodec.extractCodeFromDeepLink(intent?.data)
+        if (!deepLinkCode.isNullOrBlank()) {
+            pendingDeepLinkCode = deepLinkCode
+            deepLinkTrigger++
+            intent?.data = null
         }
     }
 
@@ -234,13 +249,23 @@ private fun NexusPadAppShell(
     activity: ComponentActivity,
     viewModel: NexusViewModel,
     visualsInitialSection: Int,
-    openVisualsTrigger: Int
+    openVisualsTrigger: Int,
+    pendingDeepLinkCode: String? = null,
+    deepLinkTrigger: Int = 0,
+    onConsumeDeepLink: () -> Unit = {}
 ) {
     val strings = LocalNexusStrings.current
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(deepLinkTrigger, pendingDeepLinkCode) {
+        if (deepLinkTrigger > 0 && !pendingDeepLinkCode.isNullOrBlank()) {
+            viewModel.importUniversalShareCode(pendingDeepLinkCode)
+            onConsumeDeepLink()
+        }
+    }
 
     LaunchedEffect(openVisualsTrigger) {
         if (openVisualsTrigger > 0) {
@@ -1006,7 +1031,8 @@ private fun NexusPadAppShell(
                                 onToggleOverlay = toggleOverlayAction,
                                 onClearTelemetry = viewModel::clearTelemetry,
                                 onPickCustomBg = viewModel::importCustomTestBackground,
-                                onResetCustomBg = viewModel::clearCustomTestBackground
+                                onResetCustomBg = viewModel::clearCustomTestBackground,
+                                onToggleTouchVisualizer = viewModel::setTouchVisualizerEnabled
                             )
                         }
 
@@ -1046,6 +1072,7 @@ private fun NexusPadAppShell(
                                 onPickCustomBubbleIcon = viewModel::importCustomBubbleIcon,
                                 onOpenWhatsNew = { showWhatsNewDialog = true },
                                 onShowTelemetryChange = viewModel::setShowTelemetryOverlay,
+                                onTouchVisualizerChange = viewModel::setTouchVisualizerEnabled,
                                 onAutoLaunchChange = viewModel::setAutoLaunchGeForceNow,
                                 onFloatingKeyboardDefaultChange = viewModel::setFloatingKeyboardDefault,
                                 onOpenFloatingKeyboard = {
@@ -1116,6 +1143,7 @@ private fun NexusPadAppShell(
                                 onUpdateControl = viewModel::updateControl,
                                 onResizeControlScales = viewModel::resizeControlScales,
                                 onPickCustomImage = viewModel::applyCustomButtonImage,
+                                onPickCustomPressedImage = viewModel::applyCustomButtonPressedImage,
                                 onPickCustomBackground = viewModel::applyCustomButtonBackground,
                                 onPickCustomStroke = viewModel::applyCustomButtonStroke,
                                 onAddControl = viewModel::addControl,

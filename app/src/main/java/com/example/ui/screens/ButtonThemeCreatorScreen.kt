@@ -32,8 +32,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
@@ -182,6 +184,9 @@ fun ButtonThemeCreatorScreen(
     var buttonFilter by remember { mutableStateOf(ThemeButtonFilter.ALL) }
     var buttonSearch by remember { mutableStateOf("") }
     var pendingImageSlot by remember { mutableStateOf<ThemeImageSlot?>(null) }
+    var shareThemeCode by remember { mutableStateOf<String?>(null) }
+    var showImportThemeDialog by remember { mutableStateOf(false) }
+    var importThemeError by remember { mutableStateOf<String?>(null) }
 
     val allCustomizableBindings = remember {
         CommandCatalog.controllerCommands + CommandCatalog.mouseCommands + CommandCatalog.keyboardCommands
@@ -356,6 +361,27 @@ fun ButtonThemeCreatorScreen(
                         modifier = Modifier.testTag("theme_creator_back")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            importThemeError = null
+                            showImportThemeDialog = true
+                        },
+                        modifier = Modifier.testTag("theme_creator_import_code_button")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = "Import Theme Code", tint = TacticalCyan)
+                    }
+                    IconButton(
+                        onClick = {
+                            shareThemeCode = com.example.util.PresetShareCodec.encodeButtonTheme(
+                                buildThemeSnapshot(isDraftFlag = true)
+                            )
+                        },
+                        modifier = Modifier.testTag("theme_creator_share_qr_button")
+                    ) {
+                        Icon(Icons.Default.QrCode2, contentDescription = "Share Theme QR", tint = GeForceLime)
                     }
                 }
             )
@@ -1100,5 +1126,42 @@ fun ButtonThemeCreatorScreen(
 
             Spacer(Modifier.height(12.dp))
         }
+    }
+
+    shareThemeCode?.let { code ->
+        com.example.ui.components.PresetShareQrDialog(
+            title = "Share Button Theme",
+            subtitle = "Scan this QR code with any phone camera or share the compact theme code below.",
+            shareCode = code,
+            onDismiss = { shareThemeCode = null }
+        )
+    }
+
+    if (showImportThemeDialog) {
+        com.example.ui.components.PresetCodeImportDialog(
+            title = "Import Button Theme",
+            subtitle = "Paste a XenosPad Button Theme code (XNT1:...) or xenospad:// link.",
+            placeholder = "XNT1:...",
+            errorMessage = importThemeError,
+            onImportRaw = { raw ->
+                com.example.util.PresetShareCodec.decodeButtonTheme(raw)
+                    .onSuccess { imported ->
+                        name = imported.name
+                        gameTag = imported.gameTag
+                        category = imported.category
+                        description = imported.description
+                        defaultStyle = imported.defaultStyle
+                        buttonStyles = imported.buttonStyles
+                        hasDirtyEdits = true
+                        importThemeError = null
+                        showImportThemeDialog = false
+                        onShowMessage("Loaded Button Theme \"${imported.name}\"")
+                    }
+                    .onFailure { err ->
+                        importThemeError = err.localizedMessage ?: "Invalid Button Theme code"
+                    }
+            },
+            onDismiss = { showImportThemeDialog = false }
+        )
     }
 }

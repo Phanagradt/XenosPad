@@ -567,6 +567,7 @@ class CloudLayoutSyncRepository(
                 controlToMap(
                     ctrl = ctrl,
                     customImageOverride = budgetImage(ctrl.customImageBase64),
+                    customPressedImageOverride = budgetImage(ctrl.customPressedImageBase64),
                     customBackgroundOverride = budgetImage(ctrl.customBackgroundBase64),
                     customStrokeOverride = budgetImage(ctrl.customStrokeBase64),
                     layerMeta = layerById[ctrl.layerId]
@@ -574,9 +575,33 @@ class CloudLayoutSyncRepository(
             }
         }
 
+        private fun bindingToMap(b: InputBinding): Map<String, Any> = mapOf(
+            "id" to b.id,
+            "domain" to b.domain.name,
+            "primaryKeyCode" to b.primaryKeyCode,
+            "secondaryKeyCode" to b.secondaryKeyCode,
+            "modifierMetaState" to b.modifierMetaState,
+            "codeLabel" to b.codeLabel,
+            "commandTitle" to b.commandTitle,
+            "axisPair" to b.axisPair.name
+        )
+
+        private fun mapToBinding(raw: Map<*, *>, fallbackId: String, fallbackLabel: String): InputBinding =
+            InputBinding(
+                id = (raw["id"] as? String)?.takeIf { it.isNotBlank() } ?: fallbackId,
+                domain = BindingDomain.entries.firstOrNull { it.name == raw["domain"] } ?: BindingDomain.KEYBOARD,
+                primaryKeyCode = (raw["primaryKeyCode"] as? Number)?.toInt() ?: KeyEvent.KEYCODE_BUTTON_A,
+                secondaryKeyCode = (raw["secondaryKeyCode"] as? Number)?.toInt() ?: KeyEvent.KEYCODE_UNKNOWN,
+                modifierMetaState = (raw["modifierMetaState"] as? Number)?.toInt() ?: 0,
+                codeLabel = (raw["codeLabel"] as? String)?.ifBlank { fallbackLabel } ?: fallbackLabel,
+                commandTitle = (raw["commandTitle"] as? String)?.ifBlank { fallbackLabel } ?: fallbackLabel,
+                axisPair = AxisPair.entries.firstOrNull { it.name == raw["axisPair"] } ?: AxisPair.NONE
+            )
+
         fun controlToMap(
             ctrl: VirtualControl,
             customImageOverride: String? = ctrl.customImageBase64,
+            customPressedImageOverride: String? = ctrl.customPressedImageBase64,
             customBackgroundOverride: String? = ctrl.customBackgroundBase64,
             customStrokeOverride: String? = ctrl.customStrokeBase64,
             layerMeta: com.example.model.LayoutLayer? = null
@@ -658,11 +683,34 @@ class CloudLayoutSyncRepository(
             if (!customImageOverride.isNullOrBlank()) {
                 result["customImageBase64"] = customImageOverride
             }
+            if (!customPressedImageOverride.isNullOrBlank()) {
+                result["customPressedImageBase64"] = customPressedImageOverride
+            }
             if (!customBackgroundOverride.isNullOrBlank()) {
                 result["customBackgroundBase64"] = customBackgroundOverride
             }
             if (!customStrokeOverride.isNullOrBlank()) {
                 result["customStrokeBase64"] = customStrokeOverride
+            }
+            result["floatingAnalogEnabled"] = ctrl.floatingAnalogEnabled
+            result["autoSprintEnabled"] = ctrl.autoSprintEnabled
+            ctrl.autoSprintBonusBinding?.let { result["autoSprintBonusBinding"] = bindingToMap(it) }
+            ctrl.holdBinding?.let { result["holdBinding"] = bindingToMap(it) }
+            ctrl.doubleTapBinding?.let { result["doubleTapBinding"] = bindingToMap(it) }
+            result["dualActionHoldMs"] = ctrl.dualActionHoldMs
+            if (ctrl.comboExtraBindings.isNotEmpty()) {
+                result["comboExtraBindings"] = ctrl.comboExtraBindings.take(4).map { bindingToMap(it) }
+            }
+            if (ctrl.radialSlots.isNotEmpty()) {
+                result["radialSlots"] = ctrl.radialSlots.take(8).map { slot ->
+                    buildMap<String, Any> {
+                        put("label", slot.label)
+                        put("binding", bindingToMap(slot.binding))
+                        if (!slot.customImageBase64.isNullOrBlank()) {
+                            put("customImageBase64", slot.customImageBase64)
+                        }
+                    }
+                }
             }
             return result
         }
@@ -844,6 +892,38 @@ class CloudLayoutSyncRepository(
             val layerToggleFallbackId = (map["layerToggleFallbackId"] as? String)?.takeIf { it.isNotBlank() }
             val keepSwitchVisible = (map["keepSwitchVisible"] as? Boolean) ?: true
 
+            val customPressedImageBase64 = (map["customPressedImageBase64"] as? String)?.takeIf { it.isNotBlank() }
+            val floatingAnalogEnabled = (map["floatingAnalogEnabled"] as? Boolean) ?: false
+            val autoSprintEnabled = (map["autoSprintEnabled"] as? Boolean) ?: false
+            val autoSprintBonusBinding = (map["autoSprintBonusBinding"] as? Map<*, *>)?.let {
+                mapToBinding(it, "sprint_$id", "SHIFT")
+            }
+            val holdBinding = (map["holdBinding"] as? Map<*, *>)?.let {
+                mapToBinding(it, "hold_$id", "HOLD")
+            }
+            val doubleTapBinding = (map["doubleTapBinding"] as? Map<*, *>)?.let {
+                mapToBinding(it, "dtap_$id", "2X")
+            }
+            val dualActionHoldMs = ((map["dualActionHoldMs"] as? Number)?.toInt() ?: 260).coerceIn(150, 650)
+            val comboExtraBindings = (map["comboExtraBindings"] as? List<*>)
+                ?.mapNotNull { entry -> (entry as? Map<*, *>)?.let { mapToBinding(it, "combo_$id", "KEY") } }
+                ?.take(4)
+                .orEmpty()
+            val radialSlots = (map["radialSlots"] as? List<*>)
+                ?.mapNotNull { entry ->
+                    val slotMap = entry as? Map<*, *> ?: return@mapNotNull null
+                    val slotBindingMap = slotMap["binding"] as? Map<*, *> ?: return@mapNotNull null
+                    val slotLabel = (slotMap["label"] as? String)?.take(10) ?: "KEY"
+                    val slotCustomImage = (slotMap["customImageBase64"] as? String)?.takeIf { it.isNotBlank() }
+                    com.example.model.RadialWheelSlot(
+                        label = slotLabel,
+                        binding = mapToBinding(slotBindingMap, "radial_${id}_$slotLabel", slotLabel),
+                        customImageBase64 = slotCustomImage
+                    )
+                }
+                ?.take(8)
+                .orEmpty()
+
             return VirtualControl(
                 id = id,
                 label = label,
@@ -868,6 +948,7 @@ class CloudLayoutSyncRepository(
                 dragAimSensitivity = dragAimSensitivity,
                 dragAimInvertY = dragAimInvertY,
                 customImageBase64 = customImageBase64,
+                customPressedImageBase64 = customPressedImageBase64,
                 widthScale = widthScale,
                 heightScale = heightScale,
                 customImageScale = customImageScale,
@@ -887,6 +968,14 @@ class CloudLayoutSyncRepository(
                 layerToggleTargetId = layerToggleTargetId,
                 layerToggleFallbackId = layerToggleFallbackId,
                 keepSwitchVisible = keepSwitchVisible,
+                floatingAnalogEnabled = floatingAnalogEnabled,
+                autoSprintEnabled = autoSprintEnabled,
+                autoSprintBonusBinding = autoSprintBonusBinding,
+                holdBinding = holdBinding,
+                doubleTapBinding = doubleTapBinding,
+                dualActionHoldMs = dualActionHoldMs,
+                comboExtraBindings = comboExtraBindings,
+                radialSlots = radialSlots,
                 binding = binding
             )
         }

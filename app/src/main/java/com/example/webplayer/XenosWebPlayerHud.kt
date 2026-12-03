@@ -412,6 +412,7 @@ fun WebPlayerQuickMenuCard(
     controlsVisible: Boolean,
     crosshairEnabled: Boolean,
     gyroEnabled: Boolean,
+    touchVisualizerEnabled: Boolean = false,
     accentColor: Color,
     connectedControllerName: String? = null,
     autoHideTouchForController: Boolean = true,
@@ -441,6 +442,7 @@ fun WebPlayerQuickMenuCard(
     onToggleStatsHud: () -> Unit,
     onToggleAntiAfk: () -> Unit = {},
     onToggleAutoHideTouch: () -> Unit = {},
+    onToggleTouchVisualizer: () -> Unit = {},
     onBrowserBack: () -> Unit,
     onBrowserReload: () -> Unit,
     onResetInputs: () -> Unit,
@@ -685,6 +687,22 @@ fun WebPlayerQuickMenuCard(
                     testTag = "web_menu_toggle_auto_hide_pad",
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickMenuTile(
+                    icon = Icons.Default.AutoAwesome,
+                    label = "Touch FX",
+                    active = touchVisualizerEnabled,
+                    accentColor = TacticalCyan,
+                    onClick = onToggleTouchVisualizer,
+                    testTag = "web_menu_toggle_touch_visualizer",
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.weight(2f))
             }
 
             if (connectedControllerName != null) {

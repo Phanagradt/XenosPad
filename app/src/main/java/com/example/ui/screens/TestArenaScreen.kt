@@ -110,6 +110,7 @@ fun TestArenaScreen(
     onClearTelemetry: () -> Unit,
     onPickCustomBg: (Uri) -> Unit,
     onResetCustomBg: () -> Unit,
+    onToggleTouchVisualizer: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalNexusStrings.current
@@ -223,6 +224,14 @@ fun TestArenaScreen(
                     )
                 }
             }
+            item(key = "touch_visualizer_chip") {
+                FilterChip(
+                    selected = settings.touchVisualizerEnabled,
+                    onClick = { onToggleTouchVisualizer(!settings.touchVisualizerEnabled) },
+                    label = { Text("Touch FX") },
+                    modifier = Modifier.testTag("sandbox_touch_visualizer_chip")
+                )
+            }
             items(allProfiles, key = { it.id }) { profile ->
                 FilterChip(
                     selected = profile.id == activeProfile?.id,
@@ -306,6 +315,7 @@ fun TestArenaScreen(
             }
 
             CrosshairOverlayCanvas(settings = settings.crosshair)
+            com.example.ui.components.CreatorTouchVisualizerOverlay(modifier = Modifier.fillMaxSize())
 
             // Live stick readouts top bar
             Row(

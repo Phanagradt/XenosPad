@@ -90,7 +90,8 @@ data class OverlaySettings(
     val localDisplayName: String = "",
     val savedPcHosts: List<SavedPcHost> = emptyList(),
     val activeCustomAppTheme: CustomAppThemeConfig? = null,
-    val savedCustomAppThemes: List<CustomAppThemeConfig> = emptyList()
+    val savedCustomAppThemes: List<CustomAppThemeConfig> = emptyList(),
+    val touchVisualizerEnabled: Boolean = false
 ) {
     val hapticsEnabled: Boolean
         get() = vibrationMode != VibrationMode.NONE
@@ -157,6 +158,7 @@ class PreferencesRepository(private val context: Context) {
         val SAVED_PC_HOSTS_JSON = stringPreferencesKey("saved_pc_hosts_json")
         val ACTIVE_CUSTOM_APP_THEME_JSON = stringPreferencesKey("active_custom_app_theme_json")
         val SAVED_CUSTOM_APP_THEMES_JSON = stringPreferencesKey("saved_custom_app_themes_json")
+        val TOUCH_VISUALIZER = booleanPreferencesKey("touch_visualizer_enabled")
     }
 
     val settingsFlow: Flow<OverlaySettings> = context.nexusDataStore.data.map { prefs ->
@@ -243,7 +245,8 @@ class PreferencesRepository(private val context: Context) {
             localDisplayName = prefs[Keys.LOCAL_DISPLAY_NAME] ?: "",
             savedPcHosts = savedPcHosts,
             activeCustomAppTheme = activeCustomAppTheme,
-            savedCustomAppThemes = savedCustomAppThemes
+            savedCustomAppThemes = savedCustomAppThemes,
+            touchVisualizerEnabled = prefs[Keys.TOUCH_VISUALIZER] ?: false
         )
     }
 
@@ -645,6 +648,10 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.DARK_THEME] = snapshot.darkTheme
             prefs[Keys.APPEARANCE_UPDATED_AT] = snapshot.clientUpdatedAt.coerceAtLeast(1L)
         }
+    }
+
+    suspend fun setTouchVisualizerEnabled(enabled: Boolean) {
+        context.nexusDataStore.edit { it[Keys.TOUCH_VISUALIZER] = enabled }
     }
 
     companion object {

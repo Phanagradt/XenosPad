@@ -223,6 +223,7 @@ fun SetupScreen(
     onPickCustomBubbleIcon: (Uri) -> Unit,
     onOpenWhatsNew: () -> Unit,
     onShowTelemetryChange: (Boolean) -> Unit,
+    onTouchVisualizerChange: (Boolean) -> Unit = {},
     onAutoLaunchChange: (Boolean) -> Unit,
     onFloatingKeyboardDefaultChange: (Boolean) -> Unit,
     onOpenFloatingKeyboard: () -> Unit,
@@ -964,6 +965,14 @@ fun SetupScreen(
                                     checked = settings.showTelemetryOverlay,
                                     onCheckedChange = onShowTelemetryChange,
                                     testTag = "setup_telemetry_switch"
+                                )
+                                PreferenceSwitchRow(
+                                    icon = Icons.Default.AutoAwesome,
+                                    title = "Creator Touch Visualizer",
+                                    subtitle = "Render live neon finger ripples & floating keypress feed for videos and tutorials",
+                                    checked = settings.touchVisualizerEnabled,
+                                    onCheckedChange = onTouchVisualizerChange,
+                                    testTag = "setup_touch_visualizer_switch"
                                 )
                                 PreferenceSwitchRow(
                                     icon = Icons.Default.Keyboard,

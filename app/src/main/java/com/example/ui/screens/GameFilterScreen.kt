@@ -37,9 +37,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
@@ -47,6 +49,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -130,6 +133,9 @@ fun GameFilterScreen(
 
     var compareOriginal by remember { mutableStateOf(false) }
     var customPreviewUri by remember { mutableStateOf<Uri?>(null) }
+    var shareFilterCode by remember { mutableStateOf<String?>(null) }
+    var showImportFilterDialog by remember { mutableStateOf(false) }
+    var importFilterError by remember { mutableStateOf<String?>(null) }
 
     val activeStyle = filterState.activeStyle
     val appliedColorFilter = remember(activeStyle, compareOriginal) {
@@ -261,6 +267,43 @@ fun GameFilterScreen(
                     )
                 }
 
+                // Visual Filter Share QR & Import Code Bar
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val target = activeStyle ?: filterState.styleForSlot(1)
+                                shareFilterCode = com.example.util.PresetShareCodec.encodeFilterPreset(target)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("filter_share_qr_button")
+                        ) {
+                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share Filter QR", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                importFilterError = null
+                                showImportFilterDialog = true
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .testTag("filter_import_code_button")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import Filter", fontSize = 12.sp)
+                        }
+                    }
+                }
+
                 // Full 18-Module GeForce Experience Freestyle Panel
                 item {
                     GeForceFilterPanelContent(
@@ -346,6 +389,40 @@ fun GameFilterScreen(
                 }
             }
         }
+    }
+
+    shareFilterCode?.let { code ->
+        val slotLabel = activeStyle?.name ?: filterState.styleForSlot(1).name
+        com.example.ui.components.PresetShareQrDialog(
+            title = "Share Filter: $slotLabel",
+            subtitle = "Friends can scan this QR code with their camera or paste the code in Visuals -> Import Filter.",
+            shareCode = code,
+            onDismiss = { shareFilterCode = null }
+        )
+    }
+
+    if (showImportFilterDialog) {
+        com.example.ui.components.PresetCodeImportDialog(
+            title = "Import Visual Filter",
+            subtitle = "Paste a XenosPad Filter code (XNF1:...) or xenospad:// link to load into the active style slot.",
+            placeholder = "XNF1:...",
+            errorMessage = importFilterError,
+            onImportRaw = { raw ->
+                com.example.util.PresetShareCodec.decodeFilterPreset(raw)
+                    .onSuccess { decoded ->
+                        val targetSlot = if (filterState.activeSlot in 1..3) filterState.activeSlot else 1
+                        val imported = decoded.copy(slot = targetSlot)
+                        onSelectSlot(targetSlot)
+                        onUpdateStyle(imported)
+                        importFilterError = null
+                        showImportFilterDialog = false
+                    }
+                    .onFailure { err ->
+                        importFilterError = err.localizedMessage ?: "Invalid Filter code"
+                    }
+            },
+            onDismiss = { showImportFilterDialog = false }
+        )
     }
 }
 

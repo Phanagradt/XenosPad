@@ -105,6 +105,7 @@ object LayoutStudioHelper {
                 ControlType.INVISIBLE_TOUCHPAD
             binding.id == "extra_cancel_aim" -> ControlType.CANCEL_AIM
             binding.id == "extra_layer_toggle" -> ControlType.LAYER_TOGGLE
+            binding.id == "extra_radial_wheel" -> ControlType.RADIAL_WHEEL
             else -> when (binding.axisPair) {
                 AxisPair.LEFT_STICK, AxisPair.RIGHT_STICK, AxisPair.WASD_ANALOG -> ControlType.ANALOG_STICK
                 AxisPair.TOUCHPAD_ARROWS,
@@ -138,7 +139,7 @@ object LayoutStudioHelper {
             ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD -> ControlShape.TOUCHPAD_RECT
             ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> ControlShape.CROSS
             ControlType.SHOULDER_PADDLE -> ControlShape.PADDLE
-            ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> ControlShape.CIRCLE
+            ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE, ControlType.RADIAL_WHEEL -> ControlShape.CIRCLE
             ControlType.BUTTON -> when (binding.domain) {
                 BindingDomain.KEYBOARD, BindingDomain.MOUSE -> ControlShape.KEYCAP
                 else -> ControlShape.CIRCLE
@@ -149,12 +150,13 @@ object LayoutStudioHelper {
             ControlType.TOUCHPAD -> 148f
             ControlType.ANALOG_STICK, ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> 118f
             ControlType.SHOULDER_PADDLE -> 72f
+            ControlType.RADIAL_WHEEL -> 64f
             ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> 58f
             ControlType.BUTTON -> 60f
         }
         val defaultAccent = when (controlType) {
             ControlType.CANCEL_AIM -> ControlAccent.CORAL
-            ControlType.LAYER_TOGGLE -> ControlAccent.VIOLET
+            ControlType.LAYER_TOGGLE, ControlType.RADIAL_WHEEL -> ControlAccent.VIOLET
             ControlType.INVISIBLE_TOUCHPAD -> ControlAccent.CYAN
             else -> when (binding.domain) {
                 BindingDomain.CONTROLLER -> ControlAccent.LIME
@@ -166,7 +168,7 @@ object LayoutStudioHelper {
             }
         }
         val resolvedLabel = when (controlType) {
-            ControlType.INVISIBLE_TOUCHPAD, ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> ""
+            ControlType.INVISIBLE_TOUCHPAD, ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE, ControlType.RADIAL_WHEEL -> ""
             else -> binding.codeLabel
         }
         val resolvedLayerId = if (controlType == ControlType.INVISIBLE_TOUCHPAD) {
@@ -193,6 +195,7 @@ object LayoutStudioHelper {
             layerId = resolvedLayerId,
             layerToggleTargetId = if (controlType == ControlType.LAYER_TOGGLE) defaultToggleTargetLayerId else null,
             keepSwitchVisible = true,
+            radialSlots = if (controlType == ControlType.RADIAL_WHEEL) CommandCatalog.defaultRadialWheelSlots() else emptyList(),
             binding = binding
         )
         return if (controlType == ControlType.INVISIBLE_TOUCHPAD) {
@@ -211,7 +214,7 @@ object LayoutStudioHelper {
         }
         val newLayerId = if (newType == ControlType.INVISIBLE_TOUCHPAD) LAYER_ID_BG_TOUCHPAD else control.layerId
         val newLabel = when {
-            newType == ControlType.CANCEL_AIM || newType == ControlType.INVISIBLE_TOUCHPAD || newType == ControlType.LAYER_TOGGLE -> ""
+            newType == ControlType.CANCEL_AIM || newType == ControlType.INVISIBLE_TOUCHPAD || newType == ControlType.LAYER_TOGGLE || newType == ControlType.RADIAL_WHEEL -> ""
             control.label == control.binding.codeLabel -> binding.codeLabel
             else -> control.label
         }
@@ -220,7 +223,12 @@ object LayoutStudioHelper {
             controlType = newType,
             shape = newShape,
             layerId = newLayerId,
-            label = newLabel
+            label = newLabel,
+            radialSlots = if (newType == ControlType.RADIAL_WHEEL && control.radialSlots.isEmpty()) {
+                CommandCatalog.defaultRadialWheelSlots()
+            } else {
+                control.radialSlots
+            }
         )
     }
 
@@ -541,8 +549,12 @@ private fun CompactAssetPickerRow(
 private fun CustomButtonImagePickerCard(
     control: VirtualControl,
     onChange: (VirtualControl) -> Unit,
-    onPickCustomImage: (Uri) -> Unit
+    onPickCustomImage: (Uri) -> Unit,
+    onPickCustomPressedImage: ((Uri) -> Unit)? = null
 ) {
+    val isAnalog = control.controlType == ControlType.ANALOG_STICK
+    val hasCustomImage = !control.customImageBase64.isNullOrBlank()
+    val hasPressedImage = !control.customPressedImageBase64.isNullOrBlank()
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = MaterialTheme.shapes.medium,
@@ -555,8 +567,12 @@ private fun CustomButtonImagePickerCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             CompactAssetPickerRow(
-                title = "Custom Button Icon",
-                subtitle = if (!control.customImageBase64.isNullOrBlank()) "Icon active • adjust size & opacity below" else "Upload your own icon or transparent PNG",
+                title = if (isAnalog) "Analog Thumbstick Image" else "Custom Button Icon",
+                subtitle = if (isAnalog) {
+                    if (hasCustomImage) "Draggable thumb image active • adjust size & opacity below" else "Upload a custom image/PNG for the draggable thumbstick"
+                } else {
+                    if (hasCustomImage) "Icon active • adjust size & opacity below" else "Upload your own icon or transparent PNG"
+                },
                 base64 = control.customImageBase64,
                 accentHex = control.accent.hex,
                 uploadTag = "inspector_upload_image_button",
@@ -565,7 +581,24 @@ private fun CustomButtonImagePickerCard(
                 onRemove = { onChange(control.copy(customImageBase64 = null)) }
             )
 
-            if (!control.customImageBase64.isNullOrBlank()) {
+            if (onPickCustomPressedImage != null) {
+                CompactAssetPickerRow(
+                    title = if (isAnalog) "Pressed Thumbstick Image" else "Pressed-State Image (Optional)",
+                    subtitle = if (hasPressedImage) {
+                        "Swaps automatically while held down"
+                    } else {
+                        "Optional glowing or depressed artwork shown on press"
+                    },
+                    base64 = control.customPressedImageBase64,
+                    accentHex = control.accent.hex,
+                    uploadTag = "inspector_upload_pressed_image_button",
+                    removeTag = "inspector_remove_pressed_image_button",
+                    onPick = onPickCustomPressedImage,
+                    onRemove = { onChange(control.copy(customPressedImageBase64 = null)) }
+                )
+            }
+
+            if (hasCustomImage || hasPressedImage) {
                 var imgScaleDraft by remember(control.id) { mutableFloatStateOf(control.customImageScale.coerceIn(0.30f, 1.80f)) }
                 var imgScaleDragging by remember(control.id) { mutableStateOf(false) }
                 LaunchedEffect(control.customImageScale, imgScaleDragging) {
@@ -575,7 +608,10 @@ private fun CustomButtonImagePickerCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Icon Image Size", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = if (isAnalog) "Thumbstick Image Size" else "Icon Image Size",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                     Text("${(imgScaleDraft * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = GeForceLime)
                 }
                 SmoothSlider(
@@ -604,7 +640,10 @@ private fun CustomButtonImagePickerCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Icon Image Opacity", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = if (isAnalog) "Thumbstick Image Opacity" else "Icon Image Opacity",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                     Text("${(imgAlphaDraft * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = TacticalCyan)
                 }
                 SmoothSlider(
@@ -635,6 +674,7 @@ private fun ButtonBackgroundAndStrokeCard(
     onPickCustomBackground: ((Uri) -> Unit)?,
     onPickCustomStroke: ((Uri) -> Unit)?
 ) {
+    val isAnalog = control.controlType == ControlType.ANALOG_STICK
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = MaterialTheme.shapes.medium,
@@ -646,7 +686,10 @@ private fun ButtonBackgroundAndStrokeCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Background & Stroke Style", style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = if (isAnalog) "Analog Background & Stroke Style" else "Background & Stroke Style",
+                style = MaterialTheme.typography.titleSmall
+            )
 
             // Background toggle
             Row(
@@ -655,9 +698,12 @@ private fun ButtonBackgroundAndStrokeCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Show Button Background", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Turn off for transparent icon-only buttons",
+                        text = if (isAnalog) "Show Analog Background" else "Show Button Background",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = if (isAnalog) "Turn off for a floating thumbstick with no base circle" else "Turn off for transparent icon-only buttons",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -699,8 +745,12 @@ private fun ButtonBackgroundAndStrokeCard(
 
                 if (onPickCustomBackground != null) {
                     CompactAssetPickerRow(
-                        title = "Custom Background Image",
-                        subtitle = if (!control.customBackgroundBase64.isNullOrBlank()) "Custom texture active" else "Upload button backdrop texture",
+                        title = if (isAnalog) "Custom Analog Background" else "Custom Background Image",
+                        subtitle = if (isAnalog) {
+                            if (!control.customBackgroundBase64.isNullOrBlank()) "Custom analog base active" else "Upload circular analog base art or texture"
+                        } else {
+                            if (!control.customBackgroundBase64.isNullOrBlank()) "Custom texture active" else "Upload button backdrop texture"
+                        },
                         base64 = control.customBackgroundBase64,
                         accentHex = control.accent.hex,
                         uploadTag = "inspector_upload_bg_button",
@@ -734,9 +784,12 @@ private fun ButtonBackgroundAndStrokeCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Show Stroke / Border", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Toggle outline border or upload a custom frame PNG",
+                        text = if (isAnalog) "Show Analog Ring / Stroke" else "Show Stroke / Border",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = if (isAnalog) "Toggle outer ring border or upload a custom ring PNG" else "Toggle outline border or upload a custom frame PNG",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -809,8 +862,12 @@ private fun ButtonBackgroundAndStrokeCard(
 
                 if (onPickCustomStroke != null) {
                     CompactAssetPickerRow(
-                        title = "Custom Stroke / Frame Image",
-                        subtitle = if (!control.customStrokeBase64.isNullOrBlank()) "Custom frame overlay active" else "Upload transparent border or ring PNG",
+                        title = if (isAnalog) "Custom Analog Ring / Stroke" else "Custom Stroke / Frame Image",
+                        subtitle = if (isAnalog) {
+                            if (!control.customStrokeBase64.isNullOrBlank()) "Custom analog ring active" else "Upload transparent outer ring or frame PNG"
+                        } else {
+                            if (!control.customStrokeBase64.isNullOrBlank()) "Custom frame overlay active" else "Upload transparent border or ring PNG"
+                        },
                         base64 = control.customStrokeBase64,
                         accentHex = control.accent.hex,
                         uploadTag = "inspector_upload_stroke_button",
@@ -823,7 +880,10 @@ private fun ButtonBackgroundAndStrokeCard(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Frame Image Opacity", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = if (isAnalog) "Ring Image Opacity" else "Frame Image Opacity",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             Text("${(control.customStrokeOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
                         }
                         SmoothSlider(
@@ -845,6 +905,7 @@ fun ControlInspectorSheetContent(
     control: VirtualControl,
     onChange: (VirtualControl) -> Unit,
     onPickCustomImage: ((Uri) -> Unit)? = null,
+    onPickCustomPressedImage: ((Uri) -> Unit)? = null,
     onPickCustomBackground: ((Uri) -> Unit)? = null,
     onPickCustomStroke: ((Uri) -> Unit)? = null,
     onNudge: (dxPercent: Float, dyPercent: Float) -> Unit,
@@ -854,10 +915,13 @@ fun ControlInspectorSheetContent(
 ) {
     val isTouchpadLike = control.controlType == ControlType.TOUCHPAD ||
         control.controlType == ControlType.INVISIBLE_TOUCHPAD
+    val isAnalog = control.controlType == ControlType.ANALOG_STICK
     val isStyledButtonLike = control.controlType == ControlType.BUTTON ||
         control.controlType == ControlType.SHOULDER_PADDLE ||
         control.controlType == ControlType.CANCEL_AIM ||
-        control.controlType == ControlType.LAYER_TOGGLE
+        control.controlType == ControlType.LAYER_TOGGLE ||
+        control.controlType == ControlType.RADIAL_WHEEL
+    val supportsCustomArtwork = isStyledButtonLike || isAnalog
     val nonBgLayers = remember(availableLayers) {
         availableLayers.filter { !it.isBackgroundTouchpadLayer }.sortedByDescending { it.zOrder }
     }
@@ -1083,8 +1147,8 @@ fun ControlInspectorSheetContent(
                 OutlinedTextField(
                     value = control.label,
                     onValueChange = { onChange(control.copy(label = it.take(12))) },
-                    label = { Text("Button Label (leave blank for no text)") },
-                    placeholder = { Text("Blank = clean icon/button only") },
+                    label = { Text(if (isAnalog) "Analog Label (leave blank for no text)" else "Button Label (leave blank for no text)") },
+                    placeholder = { Text(if (isAnalog) "Blank = clean analog stick only" else "Blank = clean icon/button only") },
                     trailingIcon = {
                         if (control.label.isNotEmpty()) {
                             IconButton(
@@ -1103,17 +1167,27 @@ fun ControlInspectorSheetContent(
             }
         }
 
-        if (onPickCustomImage != null && isStyledButtonLike) {
+        if (control.controlType == ControlType.RADIAL_WHEEL) {
             item {
-                CustomButtonImagePickerCard(
+                RadialWheelSlotsCard(
                     control = control,
-                    onChange = onChange,
-                    onPickCustomImage = onPickCustomImage
+                    onChange = onChange
                 )
             }
         }
 
-        if (isStyledButtonLike) {
+        if (onPickCustomImage != null && supportsCustomArtwork) {
+            item {
+                CustomButtonImagePickerCard(
+                    control = control,
+                    onChange = onChange,
+                    onPickCustomImage = onPickCustomImage,
+                    onPickCustomPressedImage = onPickCustomPressedImage
+                )
+            }
+        }
+
+        if (supportsCustomArtwork) {
             item {
                 ButtonBackgroundAndStrokeCard(
                     control = control,
@@ -1649,6 +1723,21 @@ fun ControlInspectorSheetContent(
                         }
                     }
                 }
+            }
+            item {
+                DualActionAndComboCard(
+                    control = control,
+                    onChange = onChange
+                )
+            }
+        }
+
+        if (control.controlType == ControlType.ANALOG_STICK) {
+            item {
+                AnalogMovementModesCard(
+                    control = control,
+                    onChange = onChange
+                )
             }
         }
 

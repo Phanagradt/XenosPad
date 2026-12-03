@@ -127,6 +127,7 @@ import com.example.ui.EditorUiState
 import com.example.ui.components.CommandPickerSheetContent
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ControlInspectorSheetContent
+import com.example.ui.components.CreatorTouchVisualizerOverlay
 import com.example.ui.components.EditProfileMetaDialog
 import com.example.ui.components.GridSettingsContent
 import com.example.ui.components.LayoutLayersSheetContent
@@ -162,6 +163,7 @@ fun LayoutEditorScreen(
     onUpdateControl: (VirtualControl) -> Unit,
     onResizeControlScales: (controlId: String, widthScale: Float, heightScale: Float) -> Unit = { _, _, _ -> },
     onPickCustomImage: (controlId: String, uri: Uri) -> Unit,
+    onPickCustomPressedImage: (controlId: String, uri: Uri) -> Unit = { _, _ -> },
     onPickCustomBackground: (controlId: String, uri: Uri) -> Unit = { _, _ -> },
     onPickCustomStroke: (controlId: String, uri: Uri) -> Unit = { _, _ -> },
     onAddControl: (ControlType, InputBinding) -> Unit,
@@ -379,6 +381,10 @@ fun LayoutEditorScreen(
                     onResizeControlScales(control.id, wScale, hScale)
                 }
             )
+        }
+
+        if (editorState.isPlayTestMode) {
+            CreatorTouchVisualizerOverlay(modifier = Modifier.fillMaxSize())
         }
 
         // TOP-LEFT CORNER: Back + Save button
@@ -625,7 +631,8 @@ fun LayoutEditorScreen(
 
                     val isSpecialExtraControl = selected.controlType == ControlType.INVISIBLE_TOUCHPAD ||
                         selected.controlType == ControlType.CANCEL_AIM ||
-                        selected.controlType == ControlType.LAYER_TOGGLE
+                        selected.controlType == ControlType.LAYER_TOGGLE ||
+                        selected.controlType == ControlType.RADIAL_WHEEL
                     if (!isSpecialExtraControl) {
                         OutlinedButton(
                             onClick = { showCommandRebindSheet = true },
@@ -818,6 +825,7 @@ fun LayoutEditorScreen(
                 control = selected,
                 onChange = onUpdateControl,
                 onPickCustomImage = { uri -> onPickCustomImage(selected.id, uri) },
+                onPickCustomPressedImage = { uri -> onPickCustomPressedImage(selected.id, uri) },
                 onPickCustomBackground = { uri -> onPickCustomBackground(selected.id, uri) },
                 onPickCustomStroke = { uri -> onPickCustomStroke(selected.id, uri) },
                 onNudge = onNudgeControl,

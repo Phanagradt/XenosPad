@@ -134,14 +134,30 @@ object CommandCatalog {
             primaryKeyCode = KeyEvent.KEYCODE_UNKNOWN,
             codeLabel = "LAYER",
             commandTitle = "Layer Switch (Enable / Disable Layout Layers in live game)"
+        ),
+        InputBinding(
+            id = "extra_radial_wheel",
+            domain = BindingDomain.EXTRA,
+            primaryKeyCode = KeyEvent.KEYCODE_UNKNOWN,
+            codeLabel = "WHEEL",
+            commandTitle = "Radial Wheel (Hold & flick 4–8 quick actions)"
         )
+    )
+
+    fun defaultRadialWheelSlots(): List<RadialWheelSlot> = listOf(
+        RadialWheelSlot("1", findById("key_1")),
+        RadialWheelSlot("2", findById("key_2")),
+        RadialWheelSlot("3", findById("key_3")),
+        RadialWheelSlot("Use", findById("key_e")),
+        RadialWheelSlot("Item", findById("key_g")),
+        RadialWheelSlot("Bag", findById("key_tab"))
     )
 
     val allCommands: List<InputBinding> =
         controllerCommands + mouseCommands + analogCommands + keyboardCommands + comboCommands + extraCommands
 
     val singleButtonCommands: List<InputBinding> =
-        controllerCommands + keyboardCommands
+        controllerCommands + mouseCommands + keyboardCommands
 
     fun findById(id: String): InputBinding {
         val normalizedId = when (id) {

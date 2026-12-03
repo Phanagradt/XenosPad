@@ -666,6 +666,11 @@ class XenosWebPlayerActivity : ComponentActivity() {
                             )
                             lifecycleScope.launch { prefsRepo.updatePhysicalController(next) }
                         },
+                        onToggleTouchVisualizer = {
+                            val next = !settings.touchVisualizerEnabled
+                            InputBridge.setTouchVisualizerEnabled(next)
+                            lifecycleScope.launch { prefsRepo.setTouchVisualizerEnabled(next) }
+                        },
                         onBrowserBack = {
                             mainWebView?.let { if (it.canGoBack()) it.goBack() }
                         },
@@ -1579,6 +1584,7 @@ private fun WebPlayerScreenContent(
     onToggleStatsHud: () -> Unit,
     onToggleAntiAfk: () -> Unit,
     onToggleAutoHideTouch: () -> Unit,
+    onToggleTouchVisualizer: () -> Unit = {},
     onBrowserBack: () -> Unit,
     onBrowserReload: () -> Unit,
     onResetInputs: () -> Unit,
@@ -1589,6 +1595,10 @@ private fun WebPlayerScreenContent(
     val density = LocalDensity.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(settings.touchVisualizerEnabled) {
+        InputBridge.setTouchVisualizerEnabled(settings.touchVisualizerEnabled)
+    }
 
     var controlsVisible by remember { mutableStateOf(settings.webPlayerConfig.showControlsByDefault) }
     var manualShowControlsOverride by remember { mutableStateOf(false) }
@@ -1898,6 +1908,11 @@ private fun WebPlayerScreenContent(
                     )
                 }
             }
+        }
+
+        // 3b. Creator Touch Visualizer (expanding neon ripples & floating keypress feed)
+        if (!isLiveEditMode) {
+            com.example.ui.components.CreatorTouchVisualizerOverlay(modifier = Modifier.fillMaxSize())
         }
 
         // 4. WebRTC Stream Stats + Device Telemetry Pill (top-end)
@@ -2240,6 +2255,7 @@ private fun WebPlayerScreenContent(
                 controlsVisible = effectiveControlsVisible,
                 crosshairEnabled = settings.crosshair.enabled,
                 gyroEnabled = settings.gyroAim.enabled,
+                touchVisualizerEnabled = settings.touchVisualizerEnabled,
                 accentColor = accent,
                 connectedControllerName = primaryControllerName,
                 autoHideTouchForController = settings.physicalController.autoHideTouchControls,
@@ -2318,6 +2334,7 @@ private fun WebPlayerScreenContent(
                 onToggleStatsHud = onToggleStatsHud,
                 onToggleAntiAfk = onToggleAntiAfk,
                 onToggleAutoHideTouch = onToggleAutoHideTouch,
+                onToggleTouchVisualizer = onToggleTouchVisualizer,
                 onBrowserBack = onBrowserBack,
                 onBrowserReload = {
                     onBrowserReload()
@@ -2720,15 +2737,37 @@ private fun WebPlayerScreenContent(
                             }
                         }
                     },
+                    onPickCustomPressedImage = { uri ->
+                        val targetId = activeSelectedControl.id
+                        scope.launch {
+                            val result = ButtonImageCodec.encodeUriToBase64(context, uri)
+                            result.onSuccess { encoded ->
+                                mutateLiveDraft(nextSelectedId = targetId) { current ->
+                                    current.copy(
+                                        controls = current.controls.map { c ->
+                                            if (c.id == targetId) c.copy(customPressedImageBase64 = encoded) else c
+                                        }
+                                    )
+                                }
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Unable to import pressed image",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
                     onPickCustomBackground = { uri ->
                         val targetId = activeSelectedControl.id
+                        val isAnalog = activeSelectedControl.controlType == ControlType.ANALOG_STICK
                         scope.launch {
                             ButtonImageCodec.encodeUriToBase64(
                                 context = context,
                                 uri = uri,
-                                cropSquare = false,
-                                maxDimPx = 144,
-                                maxEncodedBytes = 32_000
+                                cropSquare = isAnalog,
+                                maxDimPx = if (isAnalog) 192 else 144,
+                                maxEncodedBytes = if (isAnalog) 38_000 else 32_000
                             ).onSuccess { encoded ->
                                 mutateLiveDraft(nextSelectedId = targetId) { current ->
                                     current.copy(
@@ -2748,13 +2787,14 @@ private fun WebPlayerScreenContent(
                     },
                     onPickCustomStroke = { uri ->
                         val targetId = activeSelectedControl.id
+                        val isAnalog = activeSelectedControl.controlType == ControlType.ANALOG_STICK
                         scope.launch {
                             ButtonImageCodec.encodeUriToBase64(
                                 context = context,
                                 uri = uri,
                                 cropSquare = false,
-                                maxDimPx = 144,
-                                maxEncodedBytes = 32_000
+                                maxDimPx = if (isAnalog) 192 else 144,
+                                maxEncodedBytes = if (isAnalog) 38_000 else 32_000
                             ).onSuccess { encoded ->
                                 mutateLiveDraft(nextSelectedId = targetId) { current ->
                                     current.copy(
