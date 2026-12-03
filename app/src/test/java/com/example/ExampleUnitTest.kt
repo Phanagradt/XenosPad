@@ -2384,7 +2384,10 @@ class ExampleUnitTest {
     @Test
     fun `extra category invisible touchpad layers ordering toggle swap and cancel aim work cleanly`() {
         val extraIds = CommandCatalog.extraCommands.map { it.id }.toSet()
-        assertEquals(setOf("extra_invisible_touchpad", "extra_cancel_aim", "extra_layer_toggle"), extraIds)
+        assertEquals(
+            setOf("extra_invisible_touchpad", "extra_cancel_aim", "extra_layer_toggle", "extra_radial_wheel"),
+            extraIds
+        )
         assertTrue(CommandCatalog.extraCommands.all { it.domain == com.example.model.BindingDomain.EXTRA })
 
         val combatLayer = com.example.model.LayoutLayer(
