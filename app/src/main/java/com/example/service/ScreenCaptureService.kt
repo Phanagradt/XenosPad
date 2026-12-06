@@ -37,6 +37,7 @@ import com.example.R
 import com.example.capture.AvScreenRecorder
 import com.example.capture.CaptureBridge
 import com.example.capture.CaptureConsentActivity
+import com.example.capture.ScreenMirrorBridge
 import com.example.filter.GameFilterBridge
 import com.example.model.CaptureMediaType
 import com.example.model.RecordingConfigHelper
@@ -73,6 +74,8 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP_RECORDING = "com.example.action.CAPTURE_STOP_RECORDING"
         const val ACTION_START_GPU_FILTER = "com.example.action.CAPTURE_START_GPU_FILTER"
         const val ACTION_STOP_GPU_FILTER = "com.example.action.CAPTURE_STOP_GPU_FILTER"
+        const val ACTION_START_MIRROR_CAPTURE = "com.example.action.CAPTURE_START_MIRROR"
+        const val ACTION_STOP_MIRROR_CAPTURE = "com.example.action.CAPTURE_STOP_MIRROR"
         const val ACTION_STOP_ALL = "com.example.action.CAPTURE_STOP_ALL"
 
         private const val EXTRA_RESULT_CODE = "extra_result_code"
@@ -163,6 +166,29 @@ class ScreenCaptureService : Service() {
             }
         }
 
+        fun startMirrorCapture(context: Context) {
+            val svc = instanceRef
+            if (svc?.mediaProjection != null) {
+                context.startService(Intent(context, ScreenCaptureService::class.java).apply {
+                    action = ACTION_START_MIRROR_CAPTURE
+                })
+            } else {
+                CaptureConsentActivity.requestCapture(context, ACTION_START_MIRROR_CAPTURE)
+            }
+        }
+
+        fun stopMirrorCapture(context: Context) {
+            val svc = instanceRef
+            if (svc != null) {
+                context.startService(Intent(context, ScreenCaptureService::class.java).apply {
+                    action = ACTION_STOP_MIRROR_CAPTURE
+                })
+            } else {
+                ScreenMirrorBridge.setOverlayProjectionActive(false)
+                ScreenMirrorBridge.clearFrames()
+            }
+        }
+
         fun startWithProjection(
             context: Context,
             resultCode: Int,
@@ -216,6 +242,8 @@ class ScreenCaptureService : Service() {
     private var recordingTickerJob: Job? = null
     private var replayRotateJob: Job? = null
     private var gpuSurfaceJob: Job? = null
+    private var mirrorImageReader: ImageReader? = null
+    private var lastMirrorFrameMs: Long = 0L
     private var replayDurationSec = 30
 
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -285,6 +313,8 @@ class ScreenCaptureService : Service() {
             ACTION_STOP_RECORDING -> stopManualRecording(tearDownAfter = true)
             ACTION_START_GPU_FILTER -> startLiveGpuFilterProjection()
             ACTION_STOP_GPU_FILTER -> stopLiveGpuFilterProjection(tearDownIfIdle = true)
+            ACTION_START_MIRROR_CAPTURE -> startLiveMirrorProjection()
+            ACTION_STOP_MIRROR_CAPTURE -> stopLiveMirrorProjection(tearDownIfIdle = true)
             ACTION_STOP_ALL -> stopAllAndTearDown(postBanner = false)
         }
         return START_NOT_STICKY
@@ -482,6 +512,100 @@ class ScreenCaptureService : Service() {
             ACTION_START_REPLAY -> startInstantReplayLoop()
             ACTION_START_RECORDING -> startManualRecording()
             ACTION_START_GPU_FILTER -> startLiveGpuFilterProjection()
+            ACTION_START_MIRROR_CAPTURE -> startLiveMirrorProjection()
+        }
+    }
+
+    private fun startLiveMirrorProjection() {
+        val proj = mediaProjection
+        if (proj == null) {
+            CaptureConsentActivity.requestCapture(applicationContext, ACTION_START_MIRROR_CAPTURE)
+            return
+        }
+        if (CaptureBridge.isRecording.value) {
+            stopManualRecording(tearDownAfter = false)
+        }
+        if (CaptureBridge.isInstantReplayOn.value) {
+            stopInstantReplayLoop(tearDownIfIdle = false)
+        }
+        if (GameFilterBridge.isGpuShaderActive.value) {
+            stopLiveGpuFilterProjection(tearDownIfIdle = false)
+        }
+
+        val displayMgr = getSystemService(DISPLAY_SERVICE) as DisplayManager
+        val defaultDisplay = displayMgr.getDisplay(Display.DEFAULT_DISPLAY)
+        val displayCtx = if (defaultDisplay != null) createDisplayContext(defaultDisplay) else this
+        val dm = displayCtx.resources.displayMetrics
+        captureDpi = dm.densityDpi.coerceAtLeast(160)
+        val rawW: Int
+        val rawH: Int
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val wm = displayCtx.getSystemService(WINDOW_SERVICE) as WindowManager
+            val b = wm.maximumWindowMetrics.bounds
+            rawW = b.width()
+            rawH = b.height()
+        } else {
+            val pt = Point()
+            @Suppress("DEPRECATION")
+            defaultDisplay?.getRealSize(pt)
+            rawW = if (pt.x > 0) pt.x else dm.widthPixels
+            rawH = if (pt.y > 0) pt.y else dm.heightPixels
+        }
+
+        val maxEdge = 960f
+        val longEdge = maxOf(rawW, rawH).toFloat().coerceAtLeast(1f)
+        val scale = (maxEdge / longEdge).coerceAtMost(1f)
+        val targetW = ((rawW * scale).toInt() and 0xFFFFFFFE.toInt()).coerceAtLeast(320)
+        val targetH = ((rawH * scale).toInt() and 0xFFFFFFFE.toInt()).coerceAtLeast(240)
+        captureWidth = targetW
+        captureHeight = targetH
+
+        runCatching { mirrorImageReader?.close() }
+        val reader = ImageReader.newInstance(targetW, targetH, PixelFormat.RGBA_8888, 2)
+        mirrorImageReader = reader
+        lastMirrorFrameMs = 0L
+
+        reader.setOnImageAvailableListener({ ir ->
+            val img = runCatching { ir.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+            try {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastMirrorFrameMs >= ScreenMirrorBridge.frameIntervalMs()) {
+                    lastMirrorFrameMs = now
+                    ScreenMirrorBridge.publishFromImageReader(img)
+                }
+            } finally {
+                runCatching { img.close() }
+            }
+        }, captureHandler)
+
+        val attached = attachOrCreateVirtualDisplay(proj, "NexusMirrorVD", reader.surface)
+        if (!attached) {
+            runCatching { reader.close() }
+            mirrorImageReader = null
+            ScreenMirrorBridge.setOverlayProjectionActive(false)
+            CaptureBridge.postBanner("Could not start live Button Mirror capture")
+            stopAllAndTearDown(postBanner = false)
+            return
+        }
+
+        val activeFps = ScreenMirrorBridge.targetFps.value
+        ScreenMirrorBridge.setOverlayProjectionActive(true)
+        promoteForeground("Live ${activeFps} FPS Button Mirror Active")
+        CaptureBridge.postBanner("Live Button Mirror Active (${activeFps} FPS)")
+    }
+
+    private fun stopLiveMirrorProjection(tearDownIfIdle: Boolean) {
+        runCatching { mirrorImageReader?.setOnImageAvailableListener(null, null) }
+        runCatching { mirrorImageReader?.close() }
+        mirrorImageReader = null
+        ScreenMirrorBridge.setOverlayProjectionActive(false)
+        ScreenMirrorBridge.clearFrames()
+        if (tearDownIfIdle &&
+            !CaptureBridge.isRecording.value &&
+            !CaptureBridge.isInstantReplayOn.value &&
+            !GameFilterBridge.isGpuShaderActive.value
+        ) {
+            stopAllAndTearDown(postBanner = false)
         }
     }
 
@@ -1069,6 +1193,11 @@ class ScreenCaptureService : Service() {
         recordingTickerJob?.cancel()
         gpuSurfaceJob?.cancel()
         gpuSurfaceJob = null
+        runCatching { mirrorImageReader?.setOnImageAvailableListener(null, null) }
+        runCatching { mirrorImageReader?.close() }
+        mirrorImageReader = null
+        ScreenMirrorBridge.setOverlayProjectionActive(false)
+        ScreenMirrorBridge.clearFrames()
         GameFilterBridge.setGpuShaderActive(false)
         CaptureBridge.setInstantReplayOn(false)
         CaptureBridge.setRecordingState(false, 0L)
@@ -1149,6 +1278,10 @@ class ScreenCaptureService : Service() {
         replayRotateJob?.cancel()
         recordingTickerJob?.cancel()
         gpuSurfaceJob?.cancel()
+        runCatching { mirrorImageReader?.close() }
+        mirrorImageReader = null
+        ScreenMirrorBridge.setOverlayProjectionActive(false)
+        ScreenMirrorBridge.clearFrames()
         GameFilterBridge.setGpuShaderActive(false)
         CaptureBridge.setInstantReplayOn(false)
         CaptureBridge.setRecordingState(false, 0L)

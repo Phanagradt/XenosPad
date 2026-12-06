@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FiberManualRecord
@@ -114,6 +115,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
 import com.example.R
 import com.example.capture.CaptureBridge
+import com.example.capture.ScreenMirrorBridge
 import com.example.cloud.CloudLayoutSyncRepository
 import com.example.data.ButtonThemeLocalStore
 import com.example.data.NexusDatabase
@@ -129,6 +131,7 @@ import com.example.model.AppFontConfig
 import com.example.model.AppLanguage
 import com.example.model.AppLocalization
 import com.example.model.AxisPair
+import com.example.model.ButtonMirrorConfig
 import com.example.model.ControlShape
 import com.example.model.ControlType
 import com.example.model.ControllerProfile
@@ -138,6 +141,7 @@ import com.example.model.FloatingBubbleConfig
 import com.example.model.FloatingBubbleStyle
 import com.example.model.GameFilterState
 import com.example.model.GyroAimConfig
+import com.example.model.HitboxShape
 import com.example.model.LAYER_ID_BG_TOUCHPAD
 import com.example.model.LAYER_ID_MAIN
 import com.example.model.LayoutLayer
@@ -155,6 +159,7 @@ import com.example.ui.components.GeForceFilterPanelContent
 import com.example.ui.components.GridSettingsContent
 import com.example.ui.components.LayoutStudioHelper
 import com.example.ui.components.LiveOverlayEditToolbar
+import com.example.ui.components.MirrorRegionEditorOverlay
 import com.example.ui.components.PerformanceHudPill
 import com.example.ui.components.ScreenFilterOverlayCanvas
 import com.example.ui.components.VirtualControlCanvasItem
@@ -260,6 +265,10 @@ class OverlayControllerService : Service() {
     private var liveEditToolbarView: ComposeView? = null
     private var liveEditToolbarParams: WindowManager.LayoutParams? = null
     private var liveEditStudioSheetView: ComposeView? = null
+    private var mirrorRegionEditorView: ComposeView? = null
+    private var mirrorCapturePromptView: ComposeView? = null
+    private var mirrorPromptObserverJob: Job? = null
+    private var mirrorPromptDismissedForProfileId: String? = null
 
     private enum class LiveEditStudioSheet {
         ADD_CONTROL,
@@ -501,6 +510,16 @@ class OverlayControllerService : Service() {
                         floatingKeyboardDefaultFlow.value = floatKb
                         targetModeFlow.value = mode
                         InputBridge.setTargetMode(mode)
+                    }
+            }
+            launch {
+                prefsRepo.settingsFlow
+                    .map { Triple(it.touchVisualizerEnabled, it.buttonPressHighlightEnabled, it.mirrorFps) }
+                    .distinctUntilChanged()
+                    .collect { (touchFx, pressHighlight, mirrorFps) ->
+                        InputBridge.setTouchVisualizerEnabled(touchFx)
+                        InputBridge.setButtonPressHighlightEnabled(pressHighlight)
+                        ScreenMirrorBridge.setTargetFps(mirrorFps)
                     }
             }
             launch {
@@ -1929,6 +1948,7 @@ class OverlayControllerService : Service() {
         liveEditDraftProfileFlow.value = null
         liveEditUndoStackFlow.value = emptyList()
         liveEditSelectedIdFlow.value = null
+        dismissMirrorRegionEditor()
         dismissLiveEditStudioSheet()
         dismissLiveEditToolbar()
         dismissLiveEditBackdrop()
@@ -2369,7 +2389,11 @@ class OverlayControllerService : Service() {
                                                         )
                                                     }
                                                 },
-                                                onClose = { dismissLiveEditStudioSheet() }
+                                                onClose = { dismissLiveEditStudioSheet() },
+                                                onOpenMirrorRegionEditor = {
+                                                    dismissLiveEditStudioSheet()
+                                                    showMirrorRegionEditor(selectedCtrl)
+                                                }
                                             )
                                         }
                                     }
@@ -2432,6 +2456,163 @@ class OverlayControllerService : Service() {
         }
     }
 
+    private fun showMirrorRegionEditor(targetControl: VirtualControl) {
+        dismissMirrorRegionEditor()
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            applyFullScreenOverlayFlags(this)
+        }
+        val view = ComposeView(this).apply {
+            attachLifecycle(this)
+            setContent {
+                val colorScheme by colorSchemeFlow.collectAsState()
+                val fontConfig by fontConfigFlow.collectAsState()
+                NexusPadTheme(colorSchemeConfig = colorScheme, fontConfig = fontConfig) {
+                    MirrorRegionEditorOverlay(
+                        control = targetControl,
+                        initialConfig = targetControl.mirrorConfig ?: ButtonMirrorConfig(enabled = true),
+                        onApply = { updatedMirror ->
+                            mutateLiveEditDraft(
+                                nextSelectedId = targetControl.id,
+                                rebuildWindows = false
+                            ) { current ->
+                                current.copy(
+                                    controls = current.controls.map { c ->
+                                        if (c.id == targetControl.id) c.copy(mirrorConfig = updatedMirror) else c
+                                    }
+                                )
+                            }
+                            dismissMirrorRegionEditor()
+                        },
+                        onDismiss = { dismissMirrorRegionEditor() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+        mirrorRegionEditorView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    private fun dismissMirrorRegionEditor() {
+        mirrorRegionEditorView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        mirrorRegionEditorView = null
+    }
+
+    private fun syncMirrorCapturePromptForProfile(profile: ControllerProfile) {
+        mirrorPromptObserverJob?.cancel()
+        mirrorPromptObserverJob = null
+        val hasMirror = profile.controls.any {
+            it.controlType == ControlType.SCREEN_MIRROR || it.mirrorConfig?.enabled == true
+        }
+        if (!hasMirror) {
+            dismissMirrorCapturePrompt()
+            if (ScreenMirrorBridge.isOverlayProjectionActive.value) {
+                ScreenCaptureService.stopMirrorCapture(applicationContext)
+            }
+            return
+        }
+        mirrorPromptObserverJob = serviceScope.launch {
+            combine(
+                ScreenMirrorBridge.isOverlayProjectionActive,
+                liveEditModeFlow
+            ) { projectionActive, inLiveEdit ->
+                projectionActive to inLiveEdit
+            }.collect { (projectionActive, inLiveEdit) ->
+                if (projectionActive || inLiveEdit || mirrorPromptDismissedForProfileId == profile.id) {
+                    dismissMirrorCapturePrompt()
+                } else {
+                    showMirrorCapturePrompt(profile.id)
+                }
+            }
+        }
+    }
+
+    private fun showMirrorCapturePrompt(profileId: String) {
+        if (mirrorCapturePromptView != null) return
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = (resources.displayMetrics.density * 14f).roundToInt()
+            applyFullScreenOverlayFlags(this)
+        }
+        val view = ComposeView(this).apply {
+            attachLifecycle(this)
+            setContent {
+                val colorScheme by colorSchemeFlow.collectAsState()
+                val fontConfig by fontConfigFlow.collectAsState()
+                val activeMirrorFps by ScreenMirrorBridge.targetFps.collectAsState()
+                NexusPadTheme(colorSchemeConfig = colorScheme, fontConfig = fontConfig) {
+                    Surface(
+                        color = Color(0xEC0E131D),
+                        shape = RoundedCornerShape(22.dp),
+                        shadowElevation = 10.dp,
+                        modifier = Modifier
+                            .border(1.dp, Color(0xFFB388FF), RoundedCornerShape(22.dp))
+                            .clickable {
+                                ScreenCaptureService.startMirrorCapture(applicationContext)
+                            }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CropFree,
+                                contentDescription = "Start Live Mirror",
+                                tint = Color(0xFFB388FF),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Tap to Start Live Mirror (${activeMirrorFps} FPS)",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = {
+                                    mirrorPromptDismissedForProfileId = profileId
+                                    dismissMirrorCapturePrompt()
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Dismiss Mirror Prompt",
+                                    tint = Color(0xFF9FB0C7),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        mirrorCapturePromptView = view
+        runCatching { windowManager.addView(view, params) }
+    }
+
+    private fun dismissMirrorCapturePrompt() {
+        mirrorCapturePromptView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        mirrorCapturePromptView = null
+    }
+
     @OptIn(ExperimentalComposeUiApi::class)
     private fun showLiveEditBackdrop() {
         dismissLiveEditBackdrop()
@@ -2459,15 +2640,18 @@ class OverlayControllerService : Service() {
                 val safeDivisions = divisions.coerceIn(4, 32)
                 val colorScheme by colorSchemeFlow.collectAsState()
                 val accent = Color(colorScheme.effectivePrimaryHex())
+                val draft by liveEditDraftProfileFlow.collectAsState()
+                val selectedId by liveEditSelectedIdFlow.collectAsState()
+                val densityPx = resources.displayMetrics.density
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color(0xFF06070F).copy(alpha = 0.52f))
                         .pointerInteropFilter { true }
                 ) {
-                    if (snapGrid) {
-                        val rows = (safeDivisions * 0.66f).roundToInt().coerceIn(4, 24)
-                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                        if (snapGrid) {
+                            val rows = (safeDivisions * 0.66f).roundToInt().coerceIn(4, 24)
                             val lineColor = Color.White.copy(alpha = 0.11f)
                             val centerLineColor = accent.copy(alpha = 0.28f)
                             val strokePx = 1.dp.toPx()
@@ -2489,6 +2673,60 @@ class OverlayControllerService : Service() {
                                     androidx.compose.ui.geometry.Offset(0f, y),
                                     androidx.compose.ui.geometry.Offset(size.width, y),
                                     strokeWidth = if (isCenter) strokePx * 1.4f else strokePx
+                                )
+                            }
+                        }
+
+                        // Draw unclipped dashed Custom Hitbox outlines for all controls with custom hitboxes enabled
+                        val dashEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                            floatArrayOf(6.dp.toPx(), 4.dp.toPx()),
+                            0f
+                        )
+                        draft?.controls?.forEach { ctrl ->
+                            val hb = ctrl.hitboxConfig ?: return@forEach
+                            if (!hb.enabled) return@forEach
+                            val (wDp, hDp) = computeControlDimensionsDp(ctrl)
+                            val visW = wDp * densityPx
+                            val visH = hDp * densityPx
+                            val centerX = ctrl.xPercent * size.width + hb.offsetXDp * densityPx
+                            val centerY = ctrl.yPercent * size.height + hb.offsetYDp * densityPx
+                            val hitW = (visW * hb.widthScale.coerceIn(0.35f, 2.5f)).coerceAtLeast(16.dp.toPx())
+                            val hitH = (visH * hb.heightScale.coerceIn(0.35f, 2.5f)).coerceAtLeast(16.dp.toPx())
+                            val left = centerX - hitW / 2f
+                            val top = centerY - hitH / 2f
+                            val isSel = ctrl.id == selectedId
+                            val tint = if (isSel) TurboAmber else TacticalCyan.copy(alpha = 0.7f)
+                            val useOval = hb.shape == HitboxShape.CIRCLE ||
+                                (hb.shape == HitboxShape.MATCH_VISUAL && ctrl.shape == ControlShape.CIRCLE)
+                            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = if (isSel) 2.dp.toPx() else 1.4.dp.toPx(),
+                                pathEffect = dashEffect
+                            )
+                            if (useOval) {
+                                drawOval(
+                                    color = tint.copy(alpha = if (isSel) 0.14f else 0.08f),
+                                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                                    size = androidx.compose.ui.geometry.Size(hitW, hitH)
+                                )
+                                drawOval(
+                                    color = tint,
+                                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                                    size = androidx.compose.ui.geometry.Size(hitW, hitH),
+                                    style = stroke
+                                )
+                            } else {
+                                drawRoundRect(
+                                    color = tint.copy(alpha = if (isSel) 0.14f else 0.08f),
+                                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                                    size = androidx.compose.ui.geometry.Size(hitW, hitH),
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                                )
+                                drawRoundRect(
+                                    color = tint,
+                                    topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                                    size = androidx.compose.ui.geometry.Size(hitW, hitH),
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                                    style = stroke
                                 )
                             }
                         }
@@ -2687,7 +2925,28 @@ class OverlayControllerService : Service() {
                 .roundToInt()
                 .coerceIn(0, (screenH - hPx).coerceAtLeast(0))
 
-            val isPassThroughPad = control.binding.axisPair == AxisPair.TOUCHPAD_DIRECT_PASS
+            // Expand window to cover union of visual bounds + custom hitbox so expanded/shifted
+            // hitboxes receive touches outside the visual button while keeping visual pixel-locked.
+            val supportsCustomHitbox = control.controlType == ControlType.BUTTON ||
+                control.controlType == ControlType.SHOULDER_PADDLE ||
+                control.controlType == ControlType.LAYER_TOGGLE
+            val hitboxLayout = if (supportsCustomHitbox && control.hitboxConfig?.enabled == true) {
+                ScreenMirrorBridge.computeHitboxUnionLayout(
+                    visualWidthPx = wPx.toFloat(),
+                    visualHeightPx = hPx.toFloat(),
+                    hitbox = control.hitboxConfig,
+                    density = density
+                )
+            } else {
+                null
+            }
+            val finalW = hitboxLayout?.unionWidthPx?.roundToInt() ?: wPx
+            val finalH = hitboxLayout?.unionHeightPx?.roundToInt() ?: hPx
+            val finalX = (xPx + (hitboxLayout?.unionShiftFromVisualLeftPx ?: 0f)).roundToInt()
+            val finalY = (yPx + (hitboxLayout?.unionShiftFromVisualTopPx ?: 0f)).roundToInt()
+
+            val isPassThroughPad = control.binding.axisPair == AxisPair.TOUCHPAD_DIRECT_PASS ||
+                control.controlType == ControlType.SCREEN_MIRROR
             val startVisible = isControlWindowVisible(control, initialVisibleLayers, initialAimActive)
             val windowFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -2695,15 +2954,15 @@ class OverlayControllerService : Service() {
                 if (isPassThroughPad || !startVisible) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0
 
             val params = WindowManager.LayoutParams(
-                wPx,
-                hPx,
+                finalW,
+                finalH,
                 overlayWindowType(),
                 windowFlags,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = xPx
-                y = yPx
+                x = finalX
+                y = finalY
                 applyFullScreenOverlayFlags(this)
             }
 
@@ -2740,6 +2999,8 @@ class OverlayControllerService : Service() {
             runCatching { windowManager.addView(view, params) }
         }
 
+        syncMirrorCapturePromptForProfile(profile)
+
         layerVisibilityObserverJob?.cancel()
         layerVisibilityObserverJob = serviceScope.launch {
             combine(
@@ -2749,7 +3010,8 @@ class OverlayControllerService : Service() {
                 visibleLayers to aimActive
             }.collect { (visibleLayers, aimActive) ->
                 liveControlWindowEntries.forEach { entry ->
-                    val isPassThroughPad = entry.control.binding.axisPair == AxisPair.TOUCHPAD_DIRECT_PASS
+                    val isPassThroughPad = entry.control.binding.axisPair == AxisPair.TOUCHPAD_DIRECT_PASS ||
+                        entry.control.controlType == ControlType.SCREEN_MIRROR
                     val shouldShow = isControlWindowVisible(entry.control, visibleLayers, aimActive)
                     val targetVis = if (shouldShow) android.view.View.VISIBLE else android.view.View.GONE
                     val shouldBeUntouchable = isPassThroughPad || !shouldShow
@@ -2848,6 +3110,10 @@ class OverlayControllerService : Service() {
         performanceMonitor?.stop()
         performanceMonitor = null
         InputBridge.attachFloatKeyboardHandler(null)
+        mirrorPromptObserverJob?.cancel()
+        mirrorPromptObserverJob = null
+        dismissMirrorCapturePrompt()
+        dismissMirrorRegionEditor()
         dismissLiveEditStudioSheet()
         dismissLiveEditToolbar()
         dismissLiveEditBackdrop()
@@ -2864,6 +3130,9 @@ class OverlayControllerService : Service() {
         removeGpuFilterOverlay()
         if (GameFilterBridge.isGpuShaderActive.value) {
             ScreenCaptureService.stopGpuFilter(this)
+        }
+        if (ScreenMirrorBridge.isOverlayProjectionActive.value) {
+            ScreenCaptureService.stopMirrorCapture(this)
         }
         floatingBubbleView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         floatingBubbleView = null

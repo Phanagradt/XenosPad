@@ -25,7 +25,8 @@ enum class ControlType(val displayName: String) {
     SHOULDER_PADDLE("Shoulder Paddle"),
     CANCEL_AIM("Cancel"),
     LAYER_TOGGLE("Layer Switch"),
-    RADIAL_WHEEL("Radial Wheel")
+    RADIAL_WHEEL("Radial Wheel"),
+    SCREEN_MIRROR("Screen Mirror")
 }
 
 enum class ControlShape(val displayName: String) {
@@ -142,6 +143,55 @@ data class RadialWheelSlot(
     val customImageBase64: String? = null
 )
 
+enum class MirrorSelectionShape(val displayName: String) {
+    RECTANGLE("Rectangle"),
+    ROUNDED_RECT("Rounded"),
+    CIRCLE("Circle / Oval"),
+    DIAMOND("Diamond"),
+    HEXAGON("Hexagon"),
+    FREEHAND_POLYGON("Pencil Freehand")
+}
+
+@JsonClass(generateAdapter = true)
+data class NormalizedPoint(
+    val x: Float,
+    val y: Float
+)
+
+@JsonClass(generateAdapter = true)
+data class ButtonMirrorConfig(
+    val enabled: Boolean = false,
+    val sourceLeft: Float = 0.35f,
+    val sourceTop: Float = 0.35f,
+    val sourceWidth: Float = 0.20f,
+    val sourceHeight: Float = 0.20f,
+    val selectionShape: MirrorSelectionShape = MirrorSelectionShape.RECTANGLE,
+    val freehandPoints: List<NormalizedPoint> = emptyList(),
+    val displayLeft: Float = 0.0f,
+    val displayTop: Float = 0.0f,
+    val displayWidth: Float = 1.0f,
+    val displayHeight: Float = 1.0f,
+    val mirrorOpacity: Float = 1.0f,
+    val contentZoom: Float = 1.0f,
+    val hideUnderlyingVisuals: Boolean = false
+)
+
+enum class HitboxShape(val displayName: String) {
+    MATCH_VISUAL("Match Visual"),
+    RECTANGLE("Rectangle"),
+    CIRCLE("Circle / Oval")
+}
+
+@JsonClass(generateAdapter = true)
+data class CustomHitboxConfig(
+    val enabled: Boolean = false,
+    val widthScale: Float = 1.0f,
+    val heightScale: Float = 1.0f,
+    val offsetXDp: Float = 0f,
+    val offsetYDp: Float = 0f,
+    val shape: HitboxShape = HitboxShape.MATCH_VISUAL
+)
+
 @JsonClass(generateAdapter = true)
 data class VirtualControl(
     val id: String,
@@ -174,6 +224,7 @@ data class VirtualControl(
     val customImageOpacity: Float = 1.0f,
     val showBackground: Boolean = true,
     val showStroke: Boolean = true,
+    val showPressHighlight: Boolean = true,
     val strokeWidthDp: Float = 1.8f,
     val customBackgroundColorHex: Long? = null,
     val customStrokeColorHex: Long? = null,
@@ -195,6 +246,8 @@ data class VirtualControl(
     val dualActionHoldMs: Int = 260,
     val comboExtraBindings: List<InputBinding> = emptyList(),
     val radialSlots: List<RadialWheelSlot> = emptyList(),
+    val mirrorConfig: ButtonMirrorConfig? = null,
+    val hitboxConfig: CustomHitboxConfig? = null,
     val binding: InputBinding
 )
 

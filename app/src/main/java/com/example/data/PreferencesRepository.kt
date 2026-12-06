@@ -91,7 +91,9 @@ data class OverlaySettings(
     val savedPcHosts: List<SavedPcHost> = emptyList(),
     val activeCustomAppTheme: CustomAppThemeConfig? = null,
     val savedCustomAppThemes: List<CustomAppThemeConfig> = emptyList(),
-    val touchVisualizerEnabled: Boolean = false
+    val touchVisualizerEnabled: Boolean = false,
+    val buttonPressHighlightEnabled: Boolean = true,
+    val mirrorFps: Int = 30
 ) {
     val hapticsEnabled: Boolean
         get() = vibrationMode != VibrationMode.NONE
@@ -159,6 +161,8 @@ class PreferencesRepository(private val context: Context) {
         val ACTIVE_CUSTOM_APP_THEME_JSON = stringPreferencesKey("active_custom_app_theme_json")
         val SAVED_CUSTOM_APP_THEMES_JSON = stringPreferencesKey("saved_custom_app_themes_json")
         val TOUCH_VISUALIZER = booleanPreferencesKey("touch_visualizer_enabled")
+        val BUTTON_PRESS_HIGHLIGHT = booleanPreferencesKey("button_press_highlight_enabled")
+        val MIRROR_FPS = intPreferencesKey("button_mirror_fps")
     }
 
     val settingsFlow: Flow<OverlaySettings> = context.nexusDataStore.data.map { prefs ->
@@ -246,7 +250,9 @@ class PreferencesRepository(private val context: Context) {
             savedPcHosts = savedPcHosts,
             activeCustomAppTheme = activeCustomAppTheme,
             savedCustomAppThemes = savedCustomAppThemes,
-            touchVisualizerEnabled = prefs[Keys.TOUCH_VISUALIZER] ?: false
+            touchVisualizerEnabled = prefs[Keys.TOUCH_VISUALIZER] ?: false,
+            buttonPressHighlightEnabled = prefs[Keys.BUTTON_PRESS_HIGHLIGHT] ?: true,
+            mirrorFps = (prefs[Keys.MIRROR_FPS] ?: 30).coerceIn(5, 60)
         )
     }
 
@@ -652,6 +658,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setTouchVisualizerEnabled(enabled: Boolean) {
         context.nexusDataStore.edit { it[Keys.TOUCH_VISUALIZER] = enabled }
+    }
+
+    suspend fun setButtonPressHighlightEnabled(enabled: Boolean) {
+        context.nexusDataStore.edit { it[Keys.BUTTON_PRESS_HIGHLIGHT] = enabled }
+    }
+
+    suspend fun setMirrorFps(fps: Int) {
+        context.nexusDataStore.edit { it[Keys.MIRROR_FPS] = fps.coerceIn(5, 60) }
     }
 
     companion object {

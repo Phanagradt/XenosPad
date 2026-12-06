@@ -2385,7 +2385,13 @@ class ExampleUnitTest {
     fun `extra category invisible touchpad layers ordering toggle swap and cancel aim work cleanly`() {
         val extraIds = CommandCatalog.extraCommands.map { it.id }.toSet()
         assertEquals(
-            setOf("extra_invisible_touchpad", "extra_cancel_aim", "extra_layer_toggle", "extra_radial_wheel"),
+            setOf(
+                "extra_invisible_touchpad",
+                "extra_cancel_aim",
+                "extra_layer_toggle",
+                "extra_radial_wheel",
+                "extra_screen_mirror"
+            ),
             extraIds
         )
         assertTrue(CommandCatalog.extraCommands.all { it.domain == com.example.model.BindingDomain.EXTRA })
@@ -2695,6 +2701,141 @@ class ExampleUnitTest {
             InputBridge.attachWebInputSink(null)
             InputBridge.releaseAll()
         }
+    }
+
+    @Test
+    fun `button mirror freehand normalization custom hitbox math and cloud sync round trip work`() {
+        // 1. Standalone Mirror Display creation from catalog
+        val mirrorBinding = CommandCatalog.findById("extra_screen_mirror")
+        val mirrorCtrl = LayoutStudioHelper.createControlFromBinding(mirrorBinding)
+        assertEquals(ControlType.SCREEN_MIRROR, mirrorCtrl.controlType)
+        assertNotNull(mirrorCtrl.mirrorConfig)
+        assertTrue(mirrorCtrl.mirrorConfig!!.enabled)
+
+        // 2. Freehand pencil stroke normalization computes tight bounds & local [0..1] vertices
+        val rawStroke = listOf(
+            com.example.model.NormalizedPoint(0.20f, 0.30f),
+            com.example.model.NormalizedPoint(0.40f, 0.30f),
+            com.example.model.NormalizedPoint(0.40f, 0.50f),
+            com.example.model.NormalizedPoint(0.20f, 0.50f)
+        )
+        val normalized = com.example.capture.ScreenMirrorBridge.normalizeFreehandStroke(rawStroke)
+        assertNotNull(normalized)
+        val (bbox, localPts) = normalized!!
+        assertEquals(0.20f, bbox.left, 0.001f)
+        assertEquals(0.30f, bbox.top, 0.001f)
+        assertEquals(0.20f, bbox.width, 0.001f)
+        assertEquals(0.20f, bbox.height, 0.001f)
+        assertTrue(localPts.size >= 3)
+        assertTrue(localPts.all { it.x in 0f..1f && it.y in 0f..1f })
+
+        // 3. Custom Hitbox union layout preserves visual screen position when hitbox expands & shifts
+        val expandedHitbox = com.example.model.CustomHitboxConfig(
+            enabled = true,
+            widthScale = 2.0f,
+            heightScale = 1.5f,
+            offsetXDp = 20f,
+            offsetYDp = -10f,
+            shape = com.example.model.HitboxShape.CIRCLE
+        )
+        val layout = com.example.capture.ScreenMirrorBridge.computeHitboxUnionLayout(
+            visualWidthPx = 100f,
+            visualHeightPx = 100f,
+            hitbox = expandedHitbox,
+            density = 2f
+        )
+        assertTrue(layout.isCustomActive)
+        // Visual offset in union + unionShiftFromVisualLeftPx MUST sum to 0 (visual stays pixel-locked!)
+        assertEquals(0f, layout.visualLeftInUnionPx + layout.unionShiftFromVisualLeftPx, 0.01f)
+        assertEquals(0f, layout.visualTopInUnionPx + layout.unionShiftFromVisualTopPx, 0.01f)
+        assertEquals(200f, layout.hitboxWidthPx, 0.01f)
+        assertEquals(150f, layout.hitboxHeightPx, 0.01f)
+
+        // 4. Hitbox hit-test: center accepted, corner outside ellipse rejected for CIRCLE, accepted for RECTANGLE
+        assertTrue(
+            com.example.capture.ScreenMirrorBridge.isPointInsideHitbox(
+                localX = 50f,
+                localY = 50f,
+                hitboxWidthPx = 100f,
+                hitboxHeightPx = 100f,
+                hitboxShape = com.example.model.HitboxShape.CIRCLE,
+                visualShape = com.example.model.ControlShape.KEYCAP
+            )
+        )
+        assertFalse(
+            com.example.capture.ScreenMirrorBridge.isPointInsideHitbox(
+                localX = 2f,
+                localY = 2f,
+                hitboxWidthPx = 100f,
+                hitboxHeightPx = 100f,
+                hitboxShape = com.example.model.HitboxShape.CIRCLE,
+                visualShape = com.example.model.ControlShape.KEYCAP
+            )
+        )
+        assertTrue(
+            com.example.capture.ScreenMirrorBridge.isPointInsideHitbox(
+                localX = 2f,
+                localY = 2f,
+                hitboxWidthPx = 100f,
+                hitboxHeightPx = 100f,
+                hitboxShape = com.example.model.HitboxShape.RECTANGLE,
+                visualShape = com.example.model.ControlShape.CIRCLE
+            )
+        )
+
+        // 5. Cloud Firestore serialization round-trip preserves mirrorConfig (including freehandPoints & display area) + hitboxConfig
+        val mirroredBtn = LayoutStudioHelper.createControlFromBinding(CommandCatalog.findById("key_f")).copy(
+            mirrorConfig = com.example.model.ButtonMirrorConfig(
+                enabled = true,
+                sourceLeft = bbox.left,
+                sourceTop = bbox.top,
+                sourceWidth = bbox.width,
+                sourceHeight = bbox.height,
+                selectionShape = com.example.model.MirrorSelectionShape.FREEHAND_POLYGON,
+                freehandPoints = localPts,
+                displayLeft = 0.1f,
+                displayTop = 0.15f,
+                displayWidth = 0.8f,
+                displayHeight = 0.7f,
+                contentZoom = 1.4f,
+                mirrorOpacity = 0.9f,
+                hideUnderlyingVisuals = true
+            ),
+            hitboxConfig = expandedHitbox
+        )
+        val profile = ControllerProfile(
+            id = "prof_mirror_hitbox",
+            name = "Mirror & Hitbox Test",
+            gameTitle = "Arena",
+            genre = GameGenre.FPS,
+            controls = listOf(mirrorCtrl, mirroredBtn)
+        )
+        val payload = CloudLayoutSyncRepository.toCreatePayload("uid_mirror", profile)
+        val restored = CloudLayoutSyncRepository.fromFirestoreDocumentMap("prof_mirror_hitbox", payload)
+        assertNotNull(restored)
+        val restoredBtn = restored!!.controls.first { it.id == mirroredBtn.id }
+        assertNotNull(restoredBtn.mirrorConfig)
+        assertEquals(com.example.model.MirrorSelectionShape.FREEHAND_POLYGON, restoredBtn.mirrorConfig!!.selectionShape)
+        assertEquals(localPts.size, restoredBtn.mirrorConfig!!.freehandPoints.size)
+        assertEquals(0.8f, restoredBtn.mirrorConfig!!.displayWidth, 0.001f)
+        assertEquals(1.4f, restoredBtn.mirrorConfig!!.contentZoom, 0.001f)
+        assertTrue(restoredBtn.mirrorConfig!!.hideUnderlyingVisuals)
+        assertNotNull(restoredBtn.hitboxConfig)
+        assertTrue(restoredBtn.hitboxConfig!!.enabled)
+        assertEquals(2.0f, restoredBtn.hitboxConfig!!.widthScale, 0.001f)
+        assertEquals(20f, restoredBtn.hitboxConfig!!.offsetXDp, 0.001f)
+        assertEquals(com.example.model.HitboxShape.CIRCLE, restoredBtn.hitboxConfig!!.shape)
+
+        // 6. Configurable Mirror FPS updates frame interval cleanly and clamps bounds
+        com.example.capture.ScreenMirrorBridge.setTargetFps(10)
+        assertEquals(10, com.example.capture.ScreenMirrorBridge.targetFps.value)
+        assertEquals(100L, com.example.capture.ScreenMirrorBridge.frameIntervalMs())
+        com.example.capture.ScreenMirrorBridge.setTargetFps(60)
+        assertEquals(60, com.example.capture.ScreenMirrorBridge.targetFps.value)
+        assertEquals(16L, com.example.capture.ScreenMirrorBridge.frameIntervalMs())
+        com.example.capture.ScreenMirrorBridge.setTargetFps(999)
+        assertEquals(60, com.example.capture.ScreenMirrorBridge.targetFps.value)
+        com.example.capture.ScreenMirrorBridge.setTargetFps(30)
     }
 }
 

@@ -183,6 +183,9 @@ object InputBridge {
     private val _touchVisualizerEnabled = MutableStateFlow(false)
     val touchVisualizerEnabled: StateFlow<Boolean> = _touchVisualizerEnabled.asStateFlow()
 
+    private val _buttonPressHighlightEnabled = MutableStateFlow(true)
+    val buttonPressHighlightEnabled: StateFlow<Boolean> = _buttonPressHighlightEnabled.asStateFlow()
+
     private val _visualizerRipples = MutableStateFlow<List<TouchVisualizerRipple>>(emptyList())
     val visualizerRipples: StateFlow<List<TouchVisualizerRipple>> = _visualizerRipples.asStateFlow()
 
@@ -195,6 +198,10 @@ object InputBridge {
             _visualizerRipples.value = emptyList()
             _visualizerKeyPills.value = emptyList()
         }
+    }
+
+    fun setButtonPressHighlightEnabled(enabled: Boolean) {
+        _buttonPressHighlightEnabled.value = enabled
     }
 
     fun emitTouchVisualizerRipple(

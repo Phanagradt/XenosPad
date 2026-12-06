@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
@@ -413,6 +414,7 @@ fun WebPlayerQuickMenuCard(
     crosshairEnabled: Boolean,
     gyroEnabled: Boolean,
     touchVisualizerEnabled: Boolean = false,
+    buttonPressHighlightEnabled: Boolean = true,
     accentColor: Color,
     connectedControllerName: String? = null,
     autoHideTouchForController: Boolean = true,
@@ -443,6 +445,7 @@ fun WebPlayerQuickMenuCard(
     onToggleAntiAfk: () -> Unit = {},
     onToggleAutoHideTouch: () -> Unit = {},
     onToggleTouchVisualizer: () -> Unit = {},
+    onToggleButtonPressHighlight: () -> Unit = {},
     onBrowserBack: () -> Unit,
     onBrowserReload: () -> Unit,
     onResetInputs: () -> Unit,
@@ -702,7 +705,16 @@ fun WebPlayerQuickMenuCard(
                     testTag = "web_menu_toggle_touch_visualizer",
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.weight(2f))
+                QuickMenuTile(
+                    icon = Icons.Default.TouchApp,
+                    label = "Press Tint",
+                    active = buttonPressHighlightEnabled,
+                    accentColor = accentColor,
+                    onClick = onToggleButtonPressHighlight,
+                    testTag = "web_menu_toggle_press_highlight",
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.weight(1f))
             }
 
             if (connectedControllerName != null) {

@@ -4,13 +4,17 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.Message
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -60,6 +64,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridOn
@@ -117,6 +122,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.capture.CaptureBridge
+import com.example.capture.ScreenMirrorBridge
 import com.example.data.ButtonThemeLocalStore
 import com.example.data.NexusDatabase
 import com.example.data.OverlaySettings
@@ -129,6 +135,7 @@ import com.example.input.PhysicalControllerInfo
 import com.example.input.PhysicalControllerMonitor
 import com.example.model.AppLocalization
 import com.example.model.AxisPair
+import com.example.model.ButtonMirrorConfig
 import com.example.model.ControlType
 import com.example.model.ControllerProfile
 import com.example.model.GameFilterState
@@ -155,11 +162,14 @@ import com.example.ui.components.GeForceFilterPanelContent
 import com.example.ui.components.GridSettingsContent
 import com.example.ui.components.LayoutLayersSheetContent
 import com.example.ui.components.LayoutStudioHelper
+import com.example.ui.components.MirrorRegionEditorOverlay
 import com.example.ui.components.PositionedVirtualControl
 import com.example.ui.components.StickerOverlayCanvas
 import com.example.ui.theme.NexusPadTheme
 import com.example.ui.theme.TacticalCyan
+import com.example.ui.theme.TurboAmber
 import com.example.util.ButtonImageCodec
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -670,6 +680,16 @@ class XenosWebPlayerActivity : ComponentActivity() {
                             val next = !settings.touchVisualizerEnabled
                             InputBridge.setTouchVisualizerEnabled(next)
                             lifecycleScope.launch { prefsRepo.setTouchVisualizerEnabled(next) }
+                        },
+                        onToggleButtonPressHighlight = {
+                            val next = !settings.buttonPressHighlightEnabled
+                            InputBridge.setButtonPressHighlightEnabled(next)
+                            lifecycleScope.launch { prefsRepo.setButtonPressHighlightEnabled(next) }
+                            Toast.makeText(
+                                this@XenosWebPlayerActivity,
+                                if (next) "Button Press Tint ON" else "Button Press Tint OFF",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         },
                         onBrowserBack = {
                             mainWebView?.let { if (it.canGoBack()) it.goBack() }
@@ -1585,6 +1605,7 @@ private fun WebPlayerScreenContent(
     onToggleAntiAfk: () -> Unit,
     onToggleAutoHideTouch: () -> Unit,
     onToggleTouchVisualizer: () -> Unit = {},
+    onToggleButtonPressHighlight: () -> Unit = {},
     onBrowserBack: () -> Unit,
     onBrowserReload: () -> Unit,
     onResetInputs: () -> Unit,
@@ -1598,6 +1619,12 @@ private fun WebPlayerScreenContent(
 
     LaunchedEffect(settings.touchVisualizerEnabled) {
         InputBridge.setTouchVisualizerEnabled(settings.touchVisualizerEnabled)
+    }
+    LaunchedEffect(settings.buttonPressHighlightEnabled) {
+        InputBridge.setButtonPressHighlightEnabled(settings.buttonPressHighlightEnabled)
+    }
+    LaunchedEffect(settings.mirrorFps) {
+        ScreenMirrorBridge.setTargetFps(settings.mirrorFps)
     }
 
     var controlsVisible by remember { mutableStateOf(settings.webPlayerConfig.showControlsByDefault) }
@@ -1617,6 +1644,8 @@ private fun WebPlayerScreenContent(
     var showLiveLayersSheet by remember { mutableStateOf(false) }
     var showLiveGridDialog by remember { mutableStateOf(false) }
     var showLiveMetaDialog by remember { mutableStateOf(false) }
+    var showAllHitboxes by remember { mutableStateOf(false) }
+    var mirrorEditorControlId by remember { mutableStateOf<String?>(null) }
     var liveEditActiveLayerId by remember { mutableStateOf(LAYER_ID_MAIN) }
     var liveEditHiddenLayerIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingDeleteLiveControl by remember { mutableStateOf<VirtualControl?>(null) }
@@ -1654,6 +1683,72 @@ private fun WebPlayerScreenContent(
 
     val displayedProfile = if (isLiveEditMode) liveEditDraft ?: activeProfile else activeProfile
 
+    // Zero-permission 30 FPS live screen mirror capture loop for Web Player
+    val hasMirrorControls = remember(displayedProfile) {
+        displayedProfile?.controls?.any {
+            it.controlType == ControlType.SCREEN_MIRROR || it.mirrorConfig?.enabled == true
+        } == true
+    }
+    val shouldRunWebMirrorCapture = (hasMirrorControls && (effectiveControlsVisible || isLiveEditMode)) ||
+        mirrorEditorControlId != null
+
+    LaunchedEffect(shouldRunWebMirrorCapture) {
+        if (!shouldRunWebMirrorCapture) {
+            if (!ScreenMirrorBridge.isOverlayProjectionActive.value) {
+                ScreenMirrorBridge.setMirrorCaptureActive(false)
+            }
+            return@LaunchedEffect
+        }
+        val activity = context as? XenosWebPlayerActivity ?: return@LaunchedEffect
+        val copyThread = HandlerThread("XenosMirrorCopy").apply { start() }
+        val copyHandler = Handler(copyThread.looper)
+        val inFlight = AtomicBoolean(false)
+        ScreenMirrorBridge.setMirrorCaptureActive(true)
+        try {
+            while (true) {
+                if (inFlight.compareAndSet(false, true)) {
+                    val window = activity.window
+                    val decor = window?.decorView
+                    val viewW = decor?.width ?: 0
+                    val viewH = decor?.height ?: 0
+                    if (viewW > 32 && viewH > 32 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val maxEdge = 960f
+                        val scale = (maxEdge / maxOf(viewW, viewH)).coerceAtMost(1f)
+                        val targetW = (viewW * scale).roundToInt().coerceAtLeast(64)
+                        val targetH = (viewH * scale).roundToInt().coerceAtLeast(64)
+                        val dest = ScreenMirrorBridge.acquireReusableBitmap(targetW, targetH)
+                        val srcRect = Rect(0, 0, viewW, viewH)
+                        try {
+                            PixelCopy.request(
+                                window,
+                                srcRect,
+                                dest,
+                                { copyResult ->
+                                    if (copyResult == PixelCopy.SUCCESS) {
+                                        ScreenMirrorBridge.publishBitmap(dest)
+                                    }
+                                    inFlight.set(false)
+                                },
+                                copyHandler
+                            )
+                        } catch (_: Throwable) {
+                            inFlight.set(false)
+                        }
+                    } else {
+                        inFlight.set(false)
+                    }
+                }
+                delay(ScreenMirrorBridge.frameIntervalMs()) // User-selected mirror FPS cadence
+            }
+        } finally {
+            copyThread.quitSafely()
+            if (!ScreenMirrorBridge.isOverlayProjectionActive.value) {
+                ScreenMirrorBridge.setMirrorCaptureActive(false)
+                ScreenMirrorBridge.clearFrames()
+            }
+        }
+    }
+
     fun mutateLiveDraft(
         nextSelectedId: String? = selectedEditControlId,
         transform: (ControllerProfile) -> ControllerProfile
@@ -1677,12 +1772,14 @@ private fun WebPlayerScreenContent(
         showLiveLayersSheet = false
         showLiveGridDialog = false
         showLiveMetaDialog = false
+        mirrorEditorControlId = null
         liveEditActiveLayerId = LAYER_ID_MAIN
         liveEditHiddenLayerIds = emptySet()
     }
 
     BackHandler(enabled = isLiveEditMode) {
         when {
+            mirrorEditorControlId != null -> mirrorEditorControlId = null
             showLiveAddSheet -> showLiveAddSheet = false
             showLiveRebindSheet -> showLiveRebindSheet = false
             showLiveInspectorSheet -> showLiveInspectorSheet = false
@@ -1770,7 +1867,7 @@ private fun WebPlayerScreenContent(
         // 2b. Touch-Blocking Live Edit Canvas Scrim + Grid
         // While editing layout live in-game, consumes 100% of background touches so nothing
         // behind the user's controls or edit studio tools can ever tap the GeForce NOW screen.
-        if (isLiveEditMode) {
+        if (isLiveEditMode && mirrorEditorControlId == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1824,7 +1921,7 @@ private fun WebPlayerScreenContent(
 
         // 3. XenosPad Virtual Controls layer (direct WebInputSink routing in play mode,
         //    auto-hides when a physical controller is connected unless manually overridden)
-        if ((effectiveControlsVisible || isLiveEditMode) && displayedProfile != null) {
+        if ((effectiveControlsVisible || isLiveEditMode) && displayedProfile != null && mirrorEditorControlId == null) {
             val lockedLayerIds = remember(displayedProfile) {
                 displayedProfile.resolvedLayers().filter { it.isLocked }.map { it.id }.toSet()
             }
@@ -1855,6 +1952,7 @@ private fun WebPlayerScreenContent(
                         isPressed = !isLiveEditMode && control.id in pressedIds,
                         isToggled = !isLiveEditMode && control.id in toggledIds,
                         isLocked = isControlLocked,
+                        showAllHitboxes = showAllHitboxes,
                         activeProfile = displayedProfile,
                         onSelect = {
                             if (isLiveEditMode) {
@@ -1935,7 +2033,7 @@ private fun WebPlayerScreenContent(
         }
 
         // 5. Full In-Game Layout Studio HUD (matching LayoutEditorScreen full capabilities!)
-        if (isLiveEditMode && liveEditDraft != null) {
+        if (isLiveEditMode && liveEditDraft != null && mirrorEditorControlId == null) {
             val draft = liveEditDraft!!
             val selectedCtrl = draft.controls.firstOrNull { it.id == selectedEditControlId }
             val hasChanges = liveEditUndoStack.isNotEmpty()
@@ -2043,6 +2141,18 @@ private fun WebPlayerScreenContent(
                                 tint = if (snapToGrid) accent else Color(0xFF9FB0C7)
                             )
                         }
+                        IconButton(
+                            onClick = { showAllHitboxes = !showAllHitboxes },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("live_edit_toggle_hitboxes_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CropFree,
+                                contentDescription = if (showAllHitboxes) "Hide All Hitboxes" else "Show All Hitboxes",
+                                tint = if (showAllHitboxes) TurboAmber else Color(0xFF9FB0C7)
+                            )
+                        }
                         if (liveEditUndoStack.isNotEmpty()) {
                             IconButton(
                                 onClick = {
@@ -2108,12 +2218,16 @@ private fun WebPlayerScreenContent(
                     ) {
                         val isSpecialExtra = selectedCtrl.controlType == ControlType.CANCEL_AIM ||
                             selectedCtrl.controlType == ControlType.LAYER_TOGGLE ||
-                            selectedCtrl.controlType == ControlType.INVISIBLE_TOUCHPAD
+                            selectedCtrl.controlType == ControlType.INVISIBLE_TOUCHPAD ||
+                            selectedCtrl.controlType == ControlType.RADIAL_WHEEL ||
+                            selectedCtrl.controlType == ControlType.SCREEN_MIRROR
                         val capsuleTitle = selectedCtrl.label.ifBlank {
                             when (selectedCtrl.controlType) {
                                 ControlType.CANCEL_AIM -> "Cancel Aim"
                                 ControlType.LAYER_TOGGLE -> "Layer Switch"
                                 ControlType.INVISIBLE_TOUCHPAD -> "Invisible Touchpad"
+                                ControlType.RADIAL_WHEEL -> "Radial Wheel"
+                                ControlType.SCREEN_MIRROR -> "Mirror Display"
                                 else -> selectedCtrl.binding.codeLabel
                             }
                         }
@@ -2142,6 +2256,20 @@ private fun WebPlayerScreenContent(
                                     .testTag("live_edit_rebind_button")
                             ) {
                                 Text("Bind", fontSize = 12.sp)
+                            }
+                        }
+
+                        if (selectedCtrl.controlType == ControlType.SCREEN_MIRROR || selectedCtrl.mirrorConfig?.enabled == true) {
+                            OutlinedButton(
+                                onClick = { mirrorEditorControlId = selectedCtrl.id },
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .testTag("live_edit_mirror_region_quick_button")
+                            ) {
+                                Icon(Icons.Default.CropFree, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Region", fontSize = 12.sp)
                             }
                         }
 
@@ -2256,6 +2384,7 @@ private fun WebPlayerScreenContent(
                 crosshairEnabled = settings.crosshair.enabled,
                 gyroEnabled = settings.gyroAim.enabled,
                 touchVisualizerEnabled = settings.touchVisualizerEnabled,
+                buttonPressHighlightEnabled = settings.buttonPressHighlightEnabled,
                 accentColor = accent,
                 connectedControllerName = primaryControllerName,
                 autoHideTouchForController = settings.physicalController.autoHideTouchControls,
@@ -2335,6 +2464,7 @@ private fun WebPlayerScreenContent(
                 onToggleAntiAfk = onToggleAntiAfk,
                 onToggleAutoHideTouch = onToggleAutoHideTouch,
                 onToggleTouchVisualizer = onToggleTouchVisualizer,
+                onToggleButtonPressHighlight = onToggleButtonPressHighlight,
                 onBrowserBack = onBrowserBack,
                 onBrowserReload = {
                     onBrowserReload()
@@ -2832,7 +2962,11 @@ private fun WebPlayerScreenContent(
                             )
                         }
                     },
-                    onClose = { showLiveInspectorSheet = false }
+                    onClose = { showLiveInspectorSheet = false },
+                    onOpenMirrorRegionEditor = {
+                        showLiveInspectorSheet = false
+                        mirrorEditorControlId = activeSelectedControl.id
+                    }
                 )
             }
         }
@@ -2875,6 +3009,28 @@ private fun WebPlayerScreenContent(
                     }
                     showLiveMetaDialog = false
                 }
+            )
+        }
+
+        val liveMirrorTarget = remember(activeLiveDraft, mirrorEditorControlId) {
+            mirrorEditorControlId?.let { id -> activeLiveDraft.controls.firstOrNull { it.id == id } }
+        }
+        if (liveMirrorTarget != null) {
+            MirrorRegionEditorOverlay(
+                control = liveMirrorTarget,
+                initialConfig = liveMirrorTarget.mirrorConfig ?: ButtonMirrorConfig(enabled = true),
+                onApply = { updatedMirror ->
+                    mutateLiveDraft(nextSelectedId = liveMirrorTarget.id) { current ->
+                        current.copy(
+                            controls = current.controls.map { c ->
+                                if (c.id == liveMirrorTarget.id) c.copy(mirrorConfig = updatedMirror) else c
+                            }
+                        )
+                    }
+                    mirrorEditorControlId = null
+                },
+                onDismiss = { mirrorEditorControlId = null },
+                modifier = Modifier.fillMaxSize()
             )
         }
     }

@@ -1073,6 +1073,8 @@ private fun NexusPadAppShell(
                                 onOpenWhatsNew = { showWhatsNewDialog = true },
                                 onShowTelemetryChange = viewModel::setShowTelemetryOverlay,
                                 onTouchVisualizerChange = viewModel::setTouchVisualizerEnabled,
+                                onButtonPressHighlightChange = viewModel::setButtonPressHighlightEnabled,
+                                onMirrorFpsChange = viewModel::setMirrorFps,
                                 onAutoLaunchChange = viewModel::setAutoLaunchGeForceNow,
                                 onFloatingKeyboardDefaultChange = viewModel::setFloatingKeyboardDefault,
                                 onOpenFloatingKeyboard = {

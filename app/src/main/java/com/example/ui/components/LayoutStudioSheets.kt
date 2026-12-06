@@ -106,6 +106,7 @@ object LayoutStudioHelper {
             binding.id == "extra_cancel_aim" -> ControlType.CANCEL_AIM
             binding.id == "extra_layer_toggle" -> ControlType.LAYER_TOGGLE
             binding.id == "extra_radial_wheel" -> ControlType.RADIAL_WHEEL
+            binding.id == "extra_screen_mirror" -> ControlType.SCREEN_MIRROR
             else -> when (binding.axisPair) {
                 AxisPair.LEFT_STICK, AxisPair.RIGHT_STICK, AxisPair.WASD_ANALOG -> ControlType.ANALOG_STICK
                 AxisPair.TOUCHPAD_ARROWS,
@@ -136,7 +137,7 @@ object LayoutStudioHelper {
         val controlType = controlTypeForBinding(binding)
         val defaultShape = when (controlType) {
             ControlType.ANALOG_STICK -> ControlShape.RING
-            ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD -> ControlShape.TOUCHPAD_RECT
+            ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD, ControlType.SCREEN_MIRROR -> ControlShape.TOUCHPAD_RECT
             ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> ControlShape.CROSS
             ControlType.SHOULDER_PADDLE -> ControlShape.PADDLE
             ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE, ControlType.RADIAL_WHEEL -> ControlShape.CIRCLE
@@ -149,6 +150,7 @@ object LayoutStudioHelper {
             ControlType.INVISIBLE_TOUCHPAD -> 220f
             ControlType.TOUCHPAD -> 148f
             ControlType.ANALOG_STICK, ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> 118f
+            ControlType.SCREEN_MIRROR -> 82f
             ControlType.SHOULDER_PADDLE -> 72f
             ControlType.RADIAL_WHEEL -> 64f
             ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> 58f
@@ -156,7 +158,7 @@ object LayoutStudioHelper {
         }
         val defaultAccent = when (controlType) {
             ControlType.CANCEL_AIM -> ControlAccent.CORAL
-            ControlType.LAYER_TOGGLE, ControlType.RADIAL_WHEEL -> ControlAccent.VIOLET
+            ControlType.LAYER_TOGGLE, ControlType.RADIAL_WHEEL, ControlType.SCREEN_MIRROR -> ControlAccent.VIOLET
             ControlType.INVISIBLE_TOUCHPAD -> ControlAccent.CYAN
             else -> when (binding.domain) {
                 BindingDomain.CONTROLLER -> ControlAccent.LIME
@@ -168,7 +170,11 @@ object LayoutStudioHelper {
             }
         }
         val resolvedLabel = when (controlType) {
-            ControlType.INVISIBLE_TOUCHPAD, ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE, ControlType.RADIAL_WHEEL -> ""
+            ControlType.INVISIBLE_TOUCHPAD,
+            ControlType.CANCEL_AIM,
+            ControlType.LAYER_TOGGLE,
+            ControlType.RADIAL_WHEEL,
+            ControlType.SCREEN_MIRROR -> ""
             else -> binding.codeLabel
         }
         val resolvedLayerId = if (controlType == ControlType.INVISIBLE_TOUCHPAD) {
@@ -186,7 +192,7 @@ object LayoutStudioHelper {
             sizeDp = defaultSize,
             widthScale = if (controlType == ControlType.INVISIBLE_TOUCHPAD) 1.75f else 1.0f,
             heightScale = if (controlType == ControlType.INVISIBLE_TOUCHPAD) 1.65f else 1.0f,
-            opacity = 0.85f,
+            opacity = if (controlType == ControlType.SCREEN_MIRROR) 1.0f else 0.85f,
             accent = defaultAccent,
             behavior = TriggerBehavior.HOLD,
             touchpadMode = TouchpadMode.MOUSE,
@@ -196,9 +202,14 @@ object LayoutStudioHelper {
             layerToggleTargetId = if (controlType == ControlType.LAYER_TOGGLE) defaultToggleTargetLayerId else null,
             keepSwitchVisible = true,
             radialSlots = if (controlType == ControlType.RADIAL_WHEEL) CommandCatalog.defaultRadialWheelSlots() else emptyList(),
+            mirrorConfig = if (controlType == ControlType.SCREEN_MIRROR) {
+                com.example.model.ButtonMirrorConfig(enabled = true)
+            } else {
+                null
+            },
             binding = binding
         )
-        return if (controlType == ControlType.INVISIBLE_TOUCHPAD) {
+        return if (controlType == ControlType.INVISIBLE_TOUCHPAD || controlType == ControlType.SCREEN_MIRROR) {
             base
         } else {
             activeTheme?.applyToControl(base) ?: base
@@ -208,13 +219,17 @@ object LayoutStudioHelper {
     fun rebindControl(control: VirtualControl, binding: InputBinding): VirtualControl {
         val newType = controlTypeForBinding(binding, fallbackType = control.controlType)
         val newShape = when (newType) {
-            ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD -> ControlShape.TOUCHPAD_RECT
+            ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD, ControlType.SCREEN_MIRROR -> ControlShape.TOUCHPAD_RECT
             ControlType.ANALOG_STICK -> ControlShape.RING
             else -> control.shape
         }
         val newLayerId = if (newType == ControlType.INVISIBLE_TOUCHPAD) LAYER_ID_BG_TOUCHPAD else control.layerId
         val newLabel = when {
-            newType == ControlType.CANCEL_AIM || newType == ControlType.INVISIBLE_TOUCHPAD || newType == ControlType.LAYER_TOGGLE || newType == ControlType.RADIAL_WHEEL -> ""
+            newType == ControlType.CANCEL_AIM ||
+                newType == ControlType.INVISIBLE_TOUCHPAD ||
+                newType == ControlType.LAYER_TOGGLE ||
+                newType == ControlType.RADIAL_WHEEL ||
+                newType == ControlType.SCREEN_MIRROR -> ""
             control.label == control.binding.codeLabel -> binding.codeLabel
             else -> control.label
         }
@@ -228,6 +243,11 @@ object LayoutStudioHelper {
                 CommandCatalog.defaultRadialWheelSlots()
             } else {
                 control.radialSlots
+            },
+            mirrorConfig = if (newType == ControlType.SCREEN_MIRROR && control.mirrorConfig == null) {
+                com.example.model.ButtonMirrorConfig(enabled = true)
+            } else {
+                control.mirrorConfig
             }
         )
     }
@@ -801,6 +821,31 @@ private fun ButtonBackgroundAndStrokeCard(
                 )
             }
 
+            if (!isAnalog) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Press Highlight Tint",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Turn off to stop this button from turning grey or tinted when pressed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = control.showPressHighlight,
+                        onCheckedChange = { onChange(control.copy(showPressHighlight = it)) },
+                        modifier = Modifier.testTag("inspector_show_press_highlight_switch")
+                    )
+                }
+            }
+
             if (control.showStroke) {
                 if (control.customStrokeBase64.isNullOrBlank()) {
                     var strokeDraft by remember(control.id) { mutableFloatStateOf(control.strokeWidthDp.coerceIn(0.5f, 6.0f)) }
@@ -911,7 +956,8 @@ fun ControlInspectorSheetContent(
     onNudge: (dxPercent: Float, dyPercent: Float) -> Unit,
     onMirror: () -> Unit,
     onClose: () -> Unit,
-    availableLayers: List<LayoutLayer> = emptyList()
+    availableLayers: List<LayoutLayer> = emptyList(),
+    onOpenMirrorRegionEditor: (() -> Unit)? = null
 ) {
     val isTouchpadLike = control.controlType == ControlType.TOUCHPAD ||
         control.controlType == ControlType.INVISIBLE_TOUCHPAD
@@ -922,6 +968,13 @@ fun ControlInspectorSheetContent(
         control.controlType == ControlType.LAYER_TOGGLE ||
         control.controlType == ControlType.RADIAL_WHEEL
     val supportsCustomArtwork = isStyledButtonLike || isAnalog
+    val supportsMirror = control.controlType == ControlType.BUTTON ||
+        control.controlType == ControlType.SHOULDER_PADDLE ||
+        control.controlType == ControlType.LAYER_TOGGLE ||
+        control.controlType == ControlType.SCREEN_MIRROR
+    val supportsCustomHitbox = control.controlType == ControlType.BUTTON ||
+        control.controlType == ControlType.SHOULDER_PADDLE ||
+        control.controlType == ControlType.LAYER_TOGGLE
     val nonBgLayers = remember(availableLayers) {
         availableLayers.filter { !it.isBackgroundTouchpadLayer }.sortedByDescending { it.zOrder }
     }
@@ -1170,6 +1223,25 @@ fun ControlInspectorSheetContent(
         if (control.controlType == ControlType.RADIAL_WHEEL) {
             item {
                 RadialWheelSlotsCard(
+                    control = control,
+                    onChange = onChange
+                )
+            }
+        }
+
+        if (supportsMirror) {
+            item {
+                ButtonMirrorInspectorCard(
+                    control = control,
+                    onChange = onChange,
+                    onOpenRegionEditor = onOpenMirrorRegionEditor
+                )
+            }
+        }
+
+        if (supportsCustomHitbox) {
+            item {
+                CustomHitboxInspectorCard(
                     control = control,
                     onChange = onChange
                 )

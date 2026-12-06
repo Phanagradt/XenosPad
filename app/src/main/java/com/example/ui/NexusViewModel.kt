@@ -425,6 +425,8 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 _hasLoadedSettings.value = true
                 InputBridge.setTargetMode(s.targetMode)
                 InputBridge.setTouchVisualizerEnabled(s.touchVisualizerEnabled)
+                InputBridge.setButtonPressHighlightEnabled(s.buttonPressHighlightEnabled)
+                com.example.capture.ScreenMirrorBridge.setTargetFps(s.mirrorFps)
                 CaptureBridge.setReplayDurationSec(s.instantReplayDurationSec)
                 CaptureBridge.setRecordingResolution(s.recordingResolution)
                 CaptureBridge.setRecordingFps(s.recordingFps)
@@ -1002,6 +1004,14 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     fun setTouchVisualizerEnabled(enabled: Boolean) {
         InputBridge.setTouchVisualizerEnabled(enabled)
         viewModelScope.launch { prefsRepo.setTouchVisualizerEnabled(enabled) }
+    }
+    fun setButtonPressHighlightEnabled(enabled: Boolean) {
+        InputBridge.setButtonPressHighlightEnabled(enabled)
+        viewModelScope.launch { prefsRepo.setButtonPressHighlightEnabled(enabled) }
+    }
+    fun setMirrorFps(fps: Int) {
+        com.example.capture.ScreenMirrorBridge.setTargetFps(fps)
+        viewModelScope.launch { prefsRepo.setMirrorFps(fps) }
     }
     fun setAutoLaunchGeForceNow(enabled: Boolean) = viewModelScope.launch { prefsRepo.setAutoLaunchGeForceNow(enabled) }
     fun setFloatingKeyboardDefault(enabled: Boolean) = viewModelScope.launch { prefsRepo.setFloatingKeyboardDefault(enabled) }

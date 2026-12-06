@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
@@ -224,6 +227,8 @@ fun SetupScreen(
     onOpenWhatsNew: () -> Unit,
     onShowTelemetryChange: (Boolean) -> Unit,
     onTouchVisualizerChange: (Boolean) -> Unit = {},
+    onButtonPressHighlightChange: (Boolean) -> Unit = {},
+    onMirrorFpsChange: (Int) -> Unit = {},
     onAutoLaunchChange: (Boolean) -> Unit,
     onFloatingKeyboardDefaultChange: (Boolean) -> Unit,
     onOpenFloatingKeyboard: () -> Unit,
@@ -974,6 +979,54 @@ fun SetupScreen(
                                     onCheckedChange = onTouchVisualizerChange,
                                     testTag = "setup_touch_visualizer_switch"
                                 )
+                                PreferenceSwitchRow(
+                                    icon = Icons.Default.TouchApp,
+                                    title = "Button Press Highlight",
+                                    subtitle = "Turn off to stop buttons from turning grey or tinted whenever you press them",
+                                    checked = settings.buttonPressHighlightEnabled,
+                                    onCheckedChange = onButtonPressHighlightChange,
+                                    testTag = "setup_button_press_highlight_switch"
+                                )
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Button Mirror Refresh Rate",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "Higher FPS looks smoother; lower FPS saves battery & CPU",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = "${settings.mirrorFps} FPS",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(com.example.capture.ScreenMirrorBridge.AVAILABLE_FPS_OPTIONS) { fpsOption ->
+                                            FilterChip(
+                                                selected = settings.mirrorFps == fpsOption,
+                                                onClick = { onMirrorFpsChange(fpsOption) },
+                                                label = { Text("$fpsOption FPS", fontSize = 12.sp) },
+                                                modifier = Modifier.testTag("setup_mirror_fps_$fpsOption")
+                                            )
+                                        }
+                                    }
+                                }
                                 PreferenceSwitchRow(
                                     icon = Icons.Default.Keyboard,
                                     title = strings.floatingKeyboardTitle,

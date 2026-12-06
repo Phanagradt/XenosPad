@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flip
@@ -106,10 +107,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
+import com.example.capture.ScreenMirrorBridge
 import com.example.data.OverlaySettings
 import com.example.input.InputBridge
 import com.example.model.AxisPair
 import com.example.model.BindingDomain
+import com.example.model.ButtonMirrorConfig
 import com.example.model.ButtonThemePreset
 import com.example.model.ColorMatrixBuilder
 import com.example.model.CommandCatalog
@@ -132,6 +135,7 @@ import com.example.ui.components.EditProfileMetaDialog
 import com.example.ui.components.GridSettingsContent
 import com.example.ui.components.LayoutLayersSheetContent
 import com.example.ui.components.LayoutStudioHelper
+import com.example.ui.components.MirrorRegionEditorOverlay
 import com.example.ui.components.PositionedVirtualControl
 import com.example.ui.theme.GeForceLime
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -219,6 +223,8 @@ fun LayoutEditorScreen(
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var showDeleteControlConfirm by remember { mutableStateOf(false) }
     var hideFloatingTools by remember { mutableStateOf(false) }
+    var showAllHitboxes by remember { mutableStateOf(false) }
+    var mirrorEditorControlId by remember { mutableStateOf<String?>(null) }
     val liveVisibleLayerIds by InputBridge.visibleLayerIds.collectAsState()
 
     val editorBgPickerLauncher = rememberLauncherForActivityResult(
@@ -240,8 +246,59 @@ fun LayoutEditorScreen(
         }
     }
 
+    val hasMirrorControls = remember(profile) {
+        profile?.controls?.any {
+            it.controlType == ControlType.SCREEN_MIRROR || it.mirrorConfig?.enabled == true
+        } == true
+    }
+
+    // Publish the Layout Studio background screenshot to ScreenMirrorBridge when editing mirrors
+    // so mirrored buttons and the Region Editor show an accurate preview in Studio mode.
+    LaunchedEffect(settings.customTestBgPath, hasMirrorControls, mirrorEditorControlId) {
+        if ((hasMirrorControls || mirrorEditorControlId != null) && !ScreenMirrorBridge.isOverlayProjectionActive.value) {
+            withContext(Dispatchers.IO) {
+                val raw = runCatching {
+                    if (settings.customTestBgPath.isNotBlank()) {
+                        val f = File(settings.customTestBgPath)
+                        if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                    } else {
+                        null
+                    }
+                }.getOrNull() ?: runCatching {
+                    BitmapFactory.decodeResource(context.resources, R.drawable.img_game_arena_bg)
+                }.getOrNull()
+                if (raw != null) {
+                    val maxEdge = 960f
+                    val scale = (maxEdge / maxOf(raw.width, raw.height).coerceAtLeast(1)).coerceAtMost(1f)
+                    val targetW = (raw.width * scale).roundToInt().coerceAtLeast(64)
+                    val targetH = (raw.height * scale).roundToInt().coerceAtLeast(64)
+                    val dest = ScreenMirrorBridge.acquireReusableBitmap(targetW, targetH)
+                    val c = android.graphics.Canvas(dest)
+                    c.drawBitmap(
+                        raw,
+                        android.graphics.Rect(0, 0, raw.width, raw.height),
+                        android.graphics.Rect(0, 0, targetW, targetH),
+                        null
+                    )
+                    ScreenMirrorBridge.publishBitmap(dest)
+                    if (raw !== dest) raw.recycle()
+                }
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!ScreenMirrorBridge.isOverlayProjectionActive.value) {
+                ScreenMirrorBridge.clearFrames()
+            }
+        }
+    }
+
     val handleBack = {
-        if (editorState.hasUnsavedChanges) {
+        if (mirrorEditorControlId != null) {
+            mirrorEditorControlId = null
+        } else if (editorState.hasUnsavedChanges) {
             showUnsavedDialog = true
         } else {
             onBack()
@@ -372,6 +429,7 @@ fun LayoutEditorScreen(
                 isPressed = control.id in pressedIds,
                 isToggled = control.id in toggledIds,
                 isLocked = !editorState.isPlayTestMode && (ctrlLayerId in lockedLayerIds),
+                showAllHitboxes = showAllHitboxes,
                 activeProfile = profile,
                 onSelect = { onSelectControl(control.id) },
                 onCommitPercent = { xPct, yPct ->
@@ -485,6 +543,18 @@ fun LayoutEditorScreen(
                                 imageVector = Icons.Default.GridOn,
                                 contentDescription = "Grid Settings",
                                 tint = if (settings.gridSnapEnabled) MaterialTheme.colorScheme.primary else Color(0xFF9FB0C7)
+                            )
+                        }
+                        IconButton(
+                            onClick = { showAllHitboxes = !showAllHitboxes },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("editor_toggle_hitboxes_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CropFree,
+                                contentDescription = if (showAllHitboxes) "Hide All Hitboxes" else "Show All Hitboxes",
+                                tint = if (showAllHitboxes) TurboAmber else Color(0xFF9FB0C7)
                             )
                         }
                         if (editorState.undoStack.isNotEmpty()) {
@@ -632,7 +702,8 @@ fun LayoutEditorScreen(
                     val isSpecialExtraControl = selected.controlType == ControlType.INVISIBLE_TOUCHPAD ||
                         selected.controlType == ControlType.CANCEL_AIM ||
                         selected.controlType == ControlType.LAYER_TOGGLE ||
-                        selected.controlType == ControlType.RADIAL_WHEEL
+                        selected.controlType == ControlType.RADIAL_WHEEL ||
+                        selected.controlType == ControlType.SCREEN_MIRROR
                     if (!isSpecialExtraControl) {
                         OutlinedButton(
                             onClick = { showCommandRebindSheet = true },
@@ -642,6 +713,20 @@ fun LayoutEditorScreen(
                                 .testTag("editor_rebind_button")
                         ) {
                             Text("Bind", fontSize = 12.sp)
+                        }
+                    }
+
+                    if (selected.controlType == ControlType.SCREEN_MIRROR || selected.mirrorConfig?.enabled == true) {
+                        OutlinedButton(
+                            onClick = { mirrorEditorControlId = selected.id },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("editor_mirror_region_quick_button")
+                        ) {
+                            Icon(Icons.Default.CropFree, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Region", fontSize = 12.sp)
                         }
                     }
 
@@ -834,7 +919,11 @@ fun LayoutEditorScreen(
                     showInspectorSheet = false
                 },
                 onClose = { showInspectorSheet = false },
-                availableLayers = profile.resolvedLayers()
+                availableLayers = profile.resolvedLayers(),
+                onOpenMirrorRegionEditor = {
+                    showInspectorSheet = false
+                    mirrorEditorControlId = selected.id
+                }
             )
         }
     }
@@ -1004,6 +1093,22 @@ fun LayoutEditorScreen(
                     Text("Discard")
                 }
             }
+        )
+    }
+
+    val mirrorTarget = remember(profile, mirrorEditorControlId) {
+        mirrorEditorControlId?.let { id -> profile.controls.firstOrNull { it.id == id } }
+    }
+    if (mirrorTarget != null) {
+        MirrorRegionEditorOverlay(
+            control = mirrorTarget,
+            initialConfig = mirrorTarget.mirrorConfig ?: ButtonMirrorConfig(enabled = true),
+            onApply = { updatedMirror ->
+                onUpdateControl(mirrorTarget.copy(mirrorConfig = updatedMirror))
+                mirrorEditorControlId = null
+            },
+            onDismiss = { mirrorEditorControlId = null },
+            modifier = Modifier.fillMaxSize()
         )
     }
 }

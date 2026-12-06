@@ -141,6 +141,13 @@ object CommandCatalog {
             primaryKeyCode = KeyEvent.KEYCODE_UNKNOWN,
             codeLabel = "WHEEL",
             commandTitle = "Radial Wheel (Hold & flick 4–8 quick actions)"
+        ),
+        InputBinding(
+            id = "extra_screen_mirror",
+            domain = BindingDomain.EXTRA,
+            primaryKeyCode = KeyEvent.KEYCODE_UNKNOWN,
+            codeLabel = "MIRROR",
+            commandTitle = "Screen Mirror Display (Live screen area preview)"
         )
     )
 

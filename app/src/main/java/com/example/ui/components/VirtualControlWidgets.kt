@@ -62,6 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.capture.HitboxUnionLayout
+import com.example.capture.ScreenMirrorBridge
 import com.example.data.VibrationMode
 import com.example.input.InputBridge
 import com.example.model.AxisPair
@@ -88,22 +90,33 @@ import kotlin.math.sin
 
 fun computeControlDimensionsDp(control: VirtualControl): Pair<Float, Float> {
     val isBgPad = control.controlType == ControlType.INVISIBLE_TOUCHPAD
-    val baseW = when (control.shape) {
-        ControlShape.PILL -> control.sizeDp * 1.45f
-        ControlShape.PADDLE -> control.sizeDp * 1.35f
-        ControlShape.KEYCAP -> control.sizeDp * 1.08f
-        ControlShape.TOUCHPAD_RECT -> control.sizeDp * 1.45f
+    val isMirrorPanel = control.controlType == ControlType.SCREEN_MIRROR
+    val baseW = when {
+        isMirrorPanel -> control.sizeDp * 1.35f
+        control.shape == ControlShape.PILL -> control.sizeDp * 1.45f
+        control.shape == ControlShape.PADDLE -> control.sizeDp * 1.35f
+        control.shape == ControlShape.KEYCAP -> control.sizeDp * 1.08f
+        control.shape == ControlShape.TOUCHPAD_RECT -> control.sizeDp * 1.45f
         else -> control.sizeDp
     }
-    val baseH = when (control.shape) {
-        ControlShape.PILL -> control.sizeDp * 0.78f
-        ControlShape.PADDLE -> control.sizeDp * 0.84f
-        ControlShape.KEYCAP -> control.sizeDp * 0.94f
-        ControlShape.TOUCHPAD_RECT -> control.sizeDp
+    val baseH = when {
+        isMirrorPanel -> control.sizeDp
+        control.shape == ControlShape.PILL -> control.sizeDp * 0.78f
+        control.shape == ControlShape.PADDLE -> control.sizeDp * 0.84f
+        control.shape == ControlShape.KEYCAP -> control.sizeDp * 0.94f
+        control.shape == ControlShape.TOUCHPAD_RECT -> control.sizeDp
         else -> control.sizeDp
     }
-    val maxScale = if (isBgPad) 4.5f else 2.6f
-    val maxDim = if (isBgPad) 960f else 360f
+    val maxScale = when {
+        isBgPad -> 4.5f
+        isMirrorPanel -> 3.6f
+        else -> 2.6f
+    }
+    val maxDim = when {
+        isBgPad -> 960f
+        isMirrorPanel -> 520f
+        else -> 360f
+    }
     val w = (baseW * control.widthScale.coerceIn(0.45f, maxScale)).coerceIn(30f, maxDim)
     val h = (baseH * control.heightScale.coerceIn(0.45f, maxScale)).coerceIn(30f, maxDim)
     return w to h
@@ -117,7 +130,8 @@ fun buildControlBadgeText(
     if (control.controlType == ControlType.CANCEL_AIM ||
         control.controlType == ControlType.LAYER_TOGGLE ||
         control.controlType == ControlType.INVISIBLE_TOUCHPAD ||
-        control.controlType == ControlType.RADIAL_WHEEL
+        control.controlType == ControlType.RADIAL_WHEEL ||
+        control.controlType == ControlType.SCREEN_MIRROR
     ) {
         return ""
     }
@@ -167,9 +181,25 @@ fun VirtualControlCanvasItem(
         }
     }
 
+    val density = LocalDensity.current
     val (widthDpRaw, heightDpRaw) = computeControlDimensionsDp(control)
     val widthDp = widthDpRaw.dp
     val heightDp = heightDpRaw.dp
+    val supportsCustomHitbox = control.controlType == ControlType.BUTTON ||
+        control.controlType == ControlType.SHOULDER_PADDLE ||
+        control.controlType == ControlType.LAYER_TOGGLE
+    val hitboxLayout = remember(widthDpRaw, heightDpRaw, control.hitboxConfig, density.density, supportsCustomHitbox, isEditMode) {
+        if (!isEditMode && supportsCustomHitbox && control.hitboxConfig?.enabled == true) {
+            ScreenMirrorBridge.computeHitboxUnionLayout(
+                visualWidthPx = widthDpRaw * density.density,
+                visualHeightPx = heightDpRaw * density.density,
+                hitbox = control.hitboxConfig,
+                density = density.density
+            )
+        } else {
+            null
+        }
+    }
 
     if (control.controlType == ControlType.CANCEL_AIM && !isEditMode) {
         val isAimHoldActive by InputBridge.isAimHoldActive.collectAsState()
@@ -188,12 +218,23 @@ fun VirtualControlCanvasItem(
         else -> effectiveAlpha
     }
 
+    val outerWidthDp = if (hitboxLayout != null && hitboxLayout.isCustomActive) {
+        (hitboxLayout.unionWidthPx / density.density).dp
+    } else {
+        widthDp
+    }
+    val outerHeightDp = if (hitboxLayout != null && hitboxLayout.isCustomActive) {
+        (hitboxLayout.unionHeightPx / density.density).dp
+    } else {
+        heightDp
+    }
+
     Box(
         modifier = modifier
-            .size(width = widthDp, height = heightDp)
+            .size(width = outerWidthDp, height = outerHeightDp)
             .alpha(boxAlpha)
             .testTag("virtual_control_${control.id}"),
-        contentAlignment = Alignment.Center
+        contentAlignment = if (hitboxLayout != null && hitboxLayout.isCustomActive) Alignment.TopStart else Alignment.Center
     ) {
         when (control.controlType) {
             ControlType.ANALOG_STICK -> {
@@ -239,7 +280,8 @@ fun VirtualControlCanvasItem(
                     isEditMode = isEditMode,
                     isSelected = isSelected,
                     vibrationMode = currentVibration,
-                    activeProfile = currentProfile
+                    activeProfile = currentProfile,
+                    hitboxLayout = hitboxLayout
                 )
             }
             ControlType.RADIAL_WHEEL -> {
@@ -249,6 +291,14 @@ fun VirtualControlCanvasItem(
                     isEditMode = isEditMode,
                     isSelected = isSelected,
                     vibrationMode = currentVibration
+                )
+            }
+            ControlType.SCREEN_MIRROR -> {
+                StandaloneMirrorSurface(
+                    control = control,
+                    accentColor = accentColor,
+                    isEditMode = isEditMode,
+                    isSelected = isSelected
                 )
             }
             ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> {
@@ -270,6 +320,7 @@ fun VirtualControlCanvasItem(
                     isPressed = isPressed || isTurboHolding,
                     isToggled = isToggled,
                     vibrationMode = currentVibration,
+                    hitboxLayout = hitboxLayout,
                     onPressStart = {
                         SystemIntegrations.performKeyHaptic(
                             view = view,
@@ -371,6 +422,7 @@ private fun ActionButtonSurface(
     isPressed: Boolean,
     isToggled: Boolean,
     vibrationMode: VibrationMode,
+    hitboxLayout: HitboxUnionLayout? = null,
     onPressStart: () -> Unit,
     onPressEnd: () -> Unit
 ) {
@@ -381,9 +433,11 @@ private fun ActionButtonSurface(
     var buttonOriginInRoot by remember(control.id) { mutableStateOf(Offset.Zero) }
     var lastTapUpMs by remember(control.id) { mutableStateOf(0L) }
     var pendingSingleTapJob by remember(control.id) { mutableStateOf<Job?>(null) }
+    val globalPressHighlight by InputBridge.buttonPressHighlightEnabled.collectAsState()
     val active = isPressed || isLocallyPressed || isToggled
-    val fillAlpha = if (active) 0.42f else 0.16f
-    val borderColor = if (active) accentColor else accentColor.copy(alpha = 0.72f)
+    val showPressTint = active && globalPressHighlight && control.showPressHighlight
+    val fillAlpha = if (showPressTint) 0.42f else 0.16f
+    val borderColor = if (showPressTint) accentColor else accentColor.copy(alpha = 0.72f)
     val latestOnPressStart by rememberUpdatedState(onPressStart)
     val latestOnPressEnd by rememberUpdatedState(onPressEnd)
     val latestControl by rememberUpdatedState(control)
@@ -405,10 +459,23 @@ private fun ActionButtonSurface(
             control.holdBinding,
             control.doubleTapBinding,
             control.dualActionHoldMs,
-            control.comboExtraBindings
+            control.comboExtraBindings,
+            control.hitboxConfig
         ) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                val hb = latestControl.hitboxConfig
+                if (hb != null && hb.enabled && !ScreenMirrorBridge.isPointInsideHitbox(
+                        localX = down.position.x,
+                        localY = down.position.y,
+                        hitboxWidthPx = size.width.toFloat(),
+                        hitboxHeightPx = size.height.toFloat(),
+                        hitboxShape = hb.shape,
+                        visualShape = latestControl.shape
+                    )
+                ) {
+                    return@awaitEachGesture
+                }
                 val pointerId = down.id
                 down.consume()
                 isLocallyPressed = true
@@ -663,21 +730,42 @@ private fun ActionButtonSurface(
     val clipShape = remember(control.shape) { shapeForControl(control.shape) }
     val resolvedBgBaseColor = control.customBackgroundColorHex?.let { Color(it) } ?: Color(0xFF0E141E)
     val resolvedStrokeBaseColor = control.customStrokeColorHex?.let { Color(it) } ?: accentColor
-    val effectiveBorderColor = if (active) resolvedStrokeBaseColor else resolvedStrokeBaseColor.copy(alpha = 0.78f)
+    val effectiveBorderColor = if (showPressTint) resolvedStrokeBaseColor else resolvedStrokeBaseColor.copy(alpha = 0.78f)
     val imageScale = control.customImageScale.coerceIn(0.30f, 1.80f)
     val imageOpacity = control.customImageOpacity.coerceIn(0.10f, 1.0f)
 
-    Box(
-        modifier = Modifier
+    val mirrorCfg = control.mirrorConfig?.takeIf { it.enabled }
+    val hideBaseForMirror = mirrorCfg != null && mirrorCfg.hideUnderlyingVisuals
+    val useSeparateHitbox = hitboxLayout != null && hitboxLayout.isCustomActive && !isEditMode
+
+    val visualContainerModifier = if (useSeparateHitbox && hitboxLayout != null) {
+        Modifier
+            .offset {
+                IntOffset(
+                    hitboxLayout.visualLeftInUnionPx.roundToInt(),
+                    hitboxLayout.visualTopInUnionPx.roundToInt()
+                )
+            }
+            .size(
+                width = (hitboxLayout.visualWidthPx / density.density).dp,
+                height = (hitboxLayout.visualHeightPx / density.density).dp
+            )
+    } else {
+        Modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 buttonOriginInRoot = coords.positionInRoot()
             }
-            .then(touchModifier),
-        contentAlignment = Alignment.Center
-    ) {
+            .then(touchModifier)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = visualContainerModifier,
+            contentAlignment = Alignment.Center
+        ) {
         // Layer 1: Custom uploaded button background image (if present and background enabled)
-        if (control.showBackground && customBgBitmap != null) {
+        if (control.showBackground && !hideBaseForMirror && customBgBitmap != null) {
             Image(
                 bitmap = customBgBitmap,
                 contentDescription = null,
@@ -691,17 +779,17 @@ private fun ActionButtonSurface(
         }
 
         // Layer 2: Vector background fill (when showBackground is true)
-        if (control.showBackground) {
+        if (control.showBackground && !hideBaseForMirror) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val baseStrokePx = control.strokeWidthDp.coerceIn(0.5f, 6.0f).dp.toPx()
-                val strokePx = if (active) (baseStrokePx + 1.0.dp.toPx()) else baseStrokePx
+                val strokePx = if (showPressTint) (baseStrokePx + 1.0.dp.toPx()) else baseStrokePx
                 val hasAnyArtwork = customBitmap != null || customBgBitmap != null
                 val surfaceBaseAlpha = when {
                     customBgBitmap != null -> 0.12f
                     customBitmap != null -> 0.28f
                     else -> 0.78f
                 }
-                val accentOverlayAlpha = if (hasAnyArtwork) (if (active) 0.28f else 0.05f) else fillAlpha
+                val accentOverlayAlpha = if (hasAnyArtwork) (if (showPressTint) 0.28f else 0.05f) else fillAlpha
                 when (control.shape) {
                     ControlShape.CIRCLE, ControlShape.RING -> {
                         val radius = (size.minDimension / 2f) - strokePx * 0.5f
@@ -765,8 +853,18 @@ private fun ActionButtonSurface(
             }
         }
 
+        // Layer 2.5: Live 30 FPS Screen Region Mirror (when enabled on this button)
+        if (mirrorCfg != null) {
+            ButtonMirrorFeedLayer(
+                mirrorConfig = mirrorCfg,
+                isEditMode = isEditMode,
+                accentColor = accentColor,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         // Layer 3: Custom icon artwork (or pressed-state artwork when active) with independent size scale & opacity
-        if (activeIconBitmap != null) {
+        if (activeIconBitmap != null && !hideBaseForMirror) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -790,8 +888,8 @@ private fun ActionButtonSurface(
             }
         }
 
-        // Active press highlight glow (subtler when dedicated pressed-state artwork is active)
-        if (active) {
+        // Active press highlight glow (skipped when Press Highlight Tint is disabled)
+        if (showPressTint) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -815,7 +913,7 @@ private fun ActionButtonSurface(
             } else {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val baseStrokePx = control.strokeWidthDp.coerceIn(0.5f, 6.0f).dp.toPx()
-                    val strokePx = if (active) (baseStrokePx + 1.0.dp.toPx()) else baseStrokePx
+                    val strokePx = if (showPressTint) (baseStrokePx + 1.0.dp.toPx()) else baseStrokePx
                     when (control.shape) {
                         ControlShape.CIRCLE, ControlShape.RING -> {
                             val radius = (size.minDimension / 2f) - strokePx * 0.5f
@@ -879,14 +977,14 @@ private fun ActionButtonSurface(
 
         // Layer 5: Label & Badge — completely hidden (NO empty dark pill/line!) when label is blank and badge is empty
         val badge = buildControlBadgeText(control, displayCode, isToggled)
-        val hasVisibleText = control.label.isNotBlank() || badge.isNotEmpty()
+        val hasVisibleText = !hideBaseForMirror && (control.label.isNotBlank() || badge.isNotEmpty())
         if (hasVisibleText) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .padding(horizontal = 4.dp)
                     .then(
-                        if (customBitmap != null || customBgBitmap != null) {
+                        if (customBitmap != null || customBgBitmap != null || mirrorCfg != null) {
                             Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0xA6080C12))
@@ -938,6 +1036,28 @@ private fun ActionButtonSurface(
                     .size(10.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF8CE000))
+            )
+        }
+        } // end visualContainer Box
+
+        // Independent invisible Custom Touch Hitbox receiver (does NOT affect visual size or position)
+        if (useSeparateHitbox && hitboxLayout != null) {
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            hitboxLayout.hitboxLeftInUnionPx.roundToInt(),
+                            hitboxLayout.hitboxTopInUnionPx.roundToInt()
+                        )
+                    }
+                    .size(
+                        width = (hitboxLayout.hitboxWidthPx / density.density).dp,
+                        height = (hitboxLayout.hitboxHeightPx / density.density).dp
+                    )
+                    .onGloballyPositioned { coords ->
+                        buttonOriginInRoot = coords.positionInRoot()
+                    }
+                    .then(touchModifier)
             )
         }
     }
@@ -1478,6 +1598,8 @@ private fun DirectionalPadSurface(
             ),
         contentAlignment = Alignment.Center
     ) {
+        val globalPressHighlight by InputBridge.buttonPressHighlightEnabled.collectAsState()
+        val showPadPressTint = isPressed && globalPressHighlight && control.showPressHighlight
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -1497,7 +1619,7 @@ private fun DirectionalPadSurface(
                 cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
             )
 
-            if (isPressed && activeY < -0.35f) {
+            if (showPadPressTint && activeY < -0.35f) {
                 drawRoundRect(
                     color = accentColor.copy(alpha = 0.48f),
                     topLeft = Offset((w - arm) / 2f, pad),
@@ -1505,7 +1627,7 @@ private fun DirectionalPadSurface(
                     cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
                 )
             }
-            if (isPressed && activeY > 0.35f) {
+            if (showPadPressTint && activeY > 0.35f) {
                 drawRoundRect(
                     color = accentColor.copy(alpha = 0.48f),
                     topLeft = Offset((w - arm) / 2f, h * 0.64f - pad),
@@ -1513,7 +1635,7 @@ private fun DirectionalPadSurface(
                     cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
                 )
             }
-            if (isPressed && activeX < -0.35f) {
+            if (showPadPressTint && activeX < -0.35f) {
                 drawRoundRect(
                     color = accentColor.copy(alpha = 0.48f),
                     topLeft = Offset(pad, (h - arm) / 2f),
@@ -1521,7 +1643,7 @@ private fun DirectionalPadSurface(
                     cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
                 )
             }
-            if (isPressed && activeX > 0.35f) {
+            if (showPadPressTint && activeX > 0.35f) {
                 drawRoundRect(
                     color = accentColor.copy(alpha = 0.48f),
                     topLeft = Offset(w * 0.64f - pad, (h - arm) / 2f),
@@ -1530,7 +1652,7 @@ private fun DirectionalPadSurface(
                 )
             }
 
-            val strokeColor = if (isPressed || isSelected) accentColor else accentColor.copy(alpha = 0.6f)
+            val strokeColor = if (showPadPressTint || isSelected) accentColor else accentColor.copy(alpha = 0.6f)
             drawCircle(
                 color = strokeColor,
                 radius = w * 0.47f,
@@ -2088,24 +2210,26 @@ private fun CancelAimButtonSurface(
             .then(touchModifier),
         contentAlignment = Alignment.Center
     ) {
+        val globalPressHighlight by InputBridge.buttonPressHighlightEnabled.collectAsState()
+        val showCancelTint = active && globalPressHighlight && control.showPressHighlight
         if (control.showBackground || control.showStroke) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val baseStrokePx = control.strokeWidthDp.coerceIn(0.5f, 6.0f).dp.toPx()
-                val strokePx = if (active) (baseStrokePx + 1.2.dp.toPx()) else baseStrokePx
+                val strokePx = if (showCancelTint) (baseStrokePx + 1.2.dp.toPx()) else baseStrokePx
                 val radius = (size.minDimension / 2f) - strokePx * 0.5f
                 if (control.showBackground) {
                     drawCircle(
-                        color = resolvedBgBaseColor.copy(alpha = if (active) 0.88f else 0.78f),
+                        color = resolvedBgBaseColor.copy(alpha = if (showCancelTint) 0.88f else 0.78f),
                         radius = radius
                     )
                     drawCircle(
-                        color = accentColor.copy(alpha = if (active) 0.45f else 0.22f),
+                        color = accentColor.copy(alpha = if (showCancelTint) 0.45f else 0.22f),
                         radius = radius
                     )
                 }
                 if (control.showStroke) {
                     drawCircle(
-                        color = if (active) Color.White else resolvedStrokeColor.copy(alpha = 0.88f),
+                        color = if (showCancelTint) Color.White else resolvedStrokeColor.copy(alpha = 0.88f),
                         radius = radius,
                         style = Stroke(width = strokePx)
                     )
@@ -2174,9 +2298,11 @@ private fun LayerToggleButtonSurface(
     isEditMode: Boolean,
     isSelected: Boolean,
     vibrationMode: VibrationMode,
-    activeProfile: ControllerProfile?
+    activeProfile: ControllerProfile?,
+    hitboxLayout: HitboxUnionLayout? = null
 ) {
     val view = LocalView.current
+    val density = LocalDensity.current
     val latestVibration by rememberUpdatedState(vibrationMode)
     val latestControl by rememberUpdatedState(control)
     val latestProfile by rememberUpdatedState(activeProfile)
@@ -2195,9 +2321,21 @@ private fun LayerToggleButtonSurface(
     }
 
     val touchModifier = if (!isEditMode) {
-        Modifier.pointerInput(control.id, control.layerToggleTargetId, control.layerToggleFallbackId) {
+        Modifier.pointerInput(control.id, control.layerToggleTargetId, control.layerToggleFallbackId, control.hitboxConfig) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                val hb = latestControl.hitboxConfig
+                if (hb != null && hb.enabled && !ScreenMirrorBridge.isPointInsideHitbox(
+                        localX = down.position.x,
+                        localY = down.position.y,
+                        hitboxWidthPx = size.width.toFloat(),
+                        hitboxHeightPx = size.height.toFloat(),
+                        hitboxShape = hb.shape,
+                        visualShape = latestControl.shape
+                    )
+                ) {
+                    return@awaitEachGesture
+                }
                 val pointerId = down.id
                 down.consume()
                 isLocallyPressed = true
@@ -2232,18 +2370,39 @@ private fun LayerToggleButtonSurface(
         Modifier
     }
 
-    Box(
-        modifier = Modifier
+    val useSeparateHitbox = hitboxLayout != null && hitboxLayout.isCustomActive && !isEditMode
+    val visualMod = if (useSeparateHitbox && hitboxLayout != null) {
+        Modifier
+            .offset {
+                IntOffset(
+                    hitboxLayout.visualLeftInUnionPx.roundToInt(),
+                    hitboxLayout.visualTopInUnionPx.roundToInt()
+                )
+            }
+            .size(
+                width = (hitboxLayout.visualWidthPx / density.density).dp,
+                height = (hitboxLayout.visualHeightPx / density.density).dp
+            )
+    } else {
+        Modifier
             .fillMaxSize()
-            .then(touchModifier),
-        contentAlignment = Alignment.Center
-    ) {
+            .then(touchModifier)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = visualMod,
+            contentAlignment = Alignment.Center
+        ) {
+        val globalPressHighlight by InputBridge.buttonPressHighlightEnabled.collectAsState()
+        val showLayerTint = active && globalPressHighlight && control.showPressHighlight
+        val mirrorCfg = control.mirrorConfig?.takeIf { it.enabled }
         if (control.showBackground || control.showStroke) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val baseStrokePx = control.strokeWidthDp.coerceIn(0.5f, 6.0f).dp.toPx()
-                val strokePx = if (active) (baseStrokePx + 1.0.dp.toPx()) else baseStrokePx
-                val fillAlpha = if (active) 0.40f else 0.16f
-                val borderCol = if (active) resolvedStrokeColor else resolvedStrokeColor.copy(alpha = 0.78f)
+                val strokePx = if (showLayerTint) (baseStrokePx + 1.0.dp.toPx()) else baseStrokePx
+                val fillAlpha = if (showLayerTint) 0.40f else 0.16f
+                val borderCol = if (showLayerTint) resolvedStrokeColor else resolvedStrokeColor.copy(alpha = 0.78f)
                 when (control.shape) {
                     ControlShape.CIRCLE, ControlShape.RING -> {
                         val r = (size.minDimension / 2f) - strokePx * 0.5f
@@ -2296,35 +2455,46 @@ private fun LayerToggleButtonSurface(
             }
         }
 
-        if (customBitmap != null) {
-            Image(
-                bitmap = customBitmap,
-                contentDescription = control.label.ifBlank { "Layer Switch" },
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(4.dp)
-                    .clip(clipShape)
+        if (mirrorCfg != null) {
+            ButtonMirrorFeedLayer(
+                mirrorConfig = mirrorCfg,
+                isEditMode = isEditMode,
+                accentColor = accentColor,
+                modifier = Modifier.fillMaxSize()
             )
-        } else if (control.label.isNotBlank()) {
-            Text(
-                text = control.label,
-                color = if (active) Color.White else Color(0xFFF0F4FA),
-                fontFamily = SpaceGroteskFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = if (control.label.length > 4) 11.sp else 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Default.Layers,
-                contentDescription = "Layer Switch",
-                tint = if (active) Color.White else Color(0xFFF0F4FA),
-                modifier = Modifier.size((control.sizeDp * 0.42f).coerceIn(18f, 34f).dp)
-            )
+        }
+
+        if (mirrorCfg == null || !mirrorCfg.hideUnderlyingVisuals) {
+            if (customBitmap != null) {
+                Image(
+                    bitmap = customBitmap,
+                    contentDescription = control.label.ifBlank { "Layer Switch" },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp)
+                        .clip(clipShape)
+                )
+            } else if (control.label.isNotBlank()) {
+                Text(
+                    text = control.label,
+                    color = if (active) Color.White else Color(0xFFF0F4FA),
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (control.label.length > 4) 11.sp else 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Layers,
+                    contentDescription = "Layer Switch",
+                    tint = if (active) Color.White else Color(0xFFF0F4FA),
+                    modifier = Modifier.size((control.sizeDp * 0.42f).coerceIn(18f, 34f).dp)
+                )
+            }
         }
 
         if (targetEnabled && !isEditMode) {
@@ -2335,6 +2505,24 @@ private fun LayerToggleButtonSurface(
                     .size(8.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF8CE000))
+            )
+        }
+        } // end visual Box
+
+        if (useSeparateHitbox && hitboxLayout != null) {
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            hitboxLayout.hitboxLeftInUnionPx.roundToInt(),
+                            hitboxLayout.hitboxTopInUnionPx.roundToInt()
+                        )
+                    }
+                    .size(
+                        width = (hitboxLayout.hitboxWidthPx / density.density).dp,
+                        height = (hitboxLayout.hitboxHeightPx / density.density).dp
+                    )
+                    .then(touchModifier)
             )
         }
     }
@@ -2384,10 +2572,15 @@ fun PositionedVirtualControl(
     onCommitPercent: (xPercent: Float, yPercent: Float) -> Unit = { _, _ -> },
     onResizeScales: ((widthScale: Float, heightScale: Float) -> Unit)? = null,
     isLocked: Boolean = false,
-    activeProfile: ControllerProfile? = null
+    activeProfile: ControllerProfile? = null,
+    showAllHitboxes: Boolean = false
 ) {
     val density = LocalDensity.current
-    val maxScale = if (control.controlType == ControlType.INVISIBLE_TOUCHPAD) 4.5f else 2.6f
+    val maxScale = when (control.controlType) {
+        ControlType.INVISIBLE_TOUCHPAD -> 4.5f
+        ControlType.SCREEN_MIRROR -> 3.6f
+        else -> 2.6f
+    }
     val (widthDp, heightDp) = computeControlDimensionsDp(control)
     val baseWNoScale = (widthDp / control.widthScale.coerceIn(0.45f, maxScale)).coerceAtLeast(32f)
     val baseHNoScale = (heightDp / control.heightScale.coerceIn(0.45f, maxScale)).coerceAtLeast(32f)
@@ -2400,6 +2593,18 @@ fun PositionedVirtualControl(
     val maxTopLeftY = (containerHeightPx - hPx).coerceAtLeast(0f)
     val xPx = (control.xPercent * containerWidthPx - wPx / 2f).coerceIn(0f, maxTopLeftX)
     val yPx = (control.yPercent * containerHeightPx - hPx / 2f).coerceIn(0f, maxTopLeftY)
+
+    val supportsCustomHitbox = control.controlType == ControlType.BUTTON ||
+        control.controlType == ControlType.SHOULDER_PADDLE ||
+        control.controlType == ControlType.LAYER_TOGGLE
+    val customHitbox = control.hitboxConfig?.takeIf { it.enabled && supportsCustomHitbox }
+    val hitboxLayout = remember(wPx, hPx, customHitbox, density.density) {
+        if (customHitbox != null) {
+            ScreenMirrorBridge.computeHitboxUnionLayout(wPx, hPx, customHitbox, density.density)
+        } else {
+            null
+        }
+    }
 
     var dragDeltaX by remember(control.id) { mutableFloatStateOf(0f) }
     var dragDeltaY by remember(control.id) { mutableFloatStateOf(0f) }
@@ -2415,23 +2620,64 @@ fun PositionedVirtualControl(
     val handlePadDp = if (showResizeHandles) 16.dp else 0.dp
     val handlePadPx = with(density) { handlePadDp.toPx() }
 
+    // Live edit mode dashed custom hitbox preview (never shifts the visual control or intercepts drag)
+    if (isEditMode && customHitbox != null && hitboxLayout != null && (isSelected || showAllHitboxes)) {
+        val hbLeftPx = xPx + hitboxLayout.unionShiftFromVisualLeftPx + hitboxLayout.hitboxLeftInUnionPx + dragDeltaX
+        val hbTopPx = yPx + hitboxLayout.unionShiftFromVisualTopPx + hitboxLayout.hitboxTopInUnionPx + dragDeltaY
+        CustomHitboxEditOverlay(
+            hitboxConfig = customHitbox,
+            visualShape = control.shape,
+            isSelected = isSelected,
+            modifier = Modifier
+                .offset { IntOffset(hbLeftPx.roundToInt(), hbTopPx.roundToInt()) }
+                .size(
+                    width = (hitboxLayout.hitboxWidthPx / density.density).dp,
+                    height = (hitboxLayout.hitboxHeightPx / density.density).dp
+                )
+        )
+    }
+
+    val usePlayUnion = !isEditMode && hitboxLayout != null && hitboxLayout.isCustomActive
+    val outerLeftPx = if (usePlayUnion && hitboxLayout != null) {
+        xPx + hitboxLayout.unionShiftFromVisualLeftPx
+    } else {
+        xPx - handlePadPx
+    }
+    val outerTopPx = if (usePlayUnion && hitboxLayout != null) {
+        yPx + hitboxLayout.unionShiftFromVisualTopPx
+    } else {
+        yPx - handlePadPx
+    }
+    val outerWidthDp = if (usePlayUnion && hitboxLayout != null) {
+        (hitboxLayout.unionWidthPx / density.density).dp
+    } else {
+        widthDp.dp + handlePadDp * 2
+    }
+    val outerHeightDp = if (usePlayUnion && hitboxLayout != null) {
+        (hitboxLayout.unionHeightPx / density.density).dp
+    } else {
+        heightDp.dp + handlePadDp * 2
+    }
+    val innerWidthDp = if (usePlayUnion && hitboxLayout != null) outerWidthDp else widthDp.dp
+    val innerHeightDp = if (usePlayUnion && hitboxLayout != null) outerHeightDp else heightDp.dp
+
     Box(
         modifier = Modifier
             .offset {
                 IntOffset(
-                    (xPx - handlePadPx).roundToInt(),
-                    (yPx - handlePadPx).roundToInt()
+                    outerLeftPx.roundToInt(),
+                    outerTopPx.roundToInt()
                 )
             }
             .size(
-                width = widthDp.dp + handlePadDp * 2,
-                height = heightDp.dp + handlePadDp * 2
+                width = outerWidthDp,
+                height = outerHeightDp
             ),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(width = widthDp.dp, height = heightDp.dp)
+                .size(width = innerWidthDp, height = innerHeightDp)
                 .then(
                     if (canEditControl) {
                         Modifier.pointerInput(control.id, containerWidthPx, containerHeightPx, wPx, hPx) {

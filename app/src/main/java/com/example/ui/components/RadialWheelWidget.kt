@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -234,6 +235,8 @@ fun RadialWheelSurface(
             )
         }
 
+        val globalPressHighlight by InputBridge.buttonPressHighlightEnabled.collectAsState()
+        val showHubPressTint = isOpen && globalPressHighlight && control.showPressHighlight
         Canvas(modifier = Modifier.fillMaxSize()) {
             val strokePx = control.strokeWidthDp.coerceIn(0.5f, 6.0f).dp.toPx()
             val outerR = (size.minDimension / 2f) - strokePx * 0.5f
@@ -241,20 +244,20 @@ fun RadialWheelSurface(
 
             if (control.showBackground && customBgBitmap == null) {
                 drawCircle(
-                    color = resolvedBgColor.copy(alpha = if (isOpen) 0.90f else 0.72f),
+                    color = resolvedBgColor.copy(alpha = if (showHubPressTint) 0.90f else 0.72f),
                     radius = outerR
                 )
                 drawCircle(
-                    color = accentColor.copy(alpha = if (isOpen) 0.34f else 0.14f),
+                    color = accentColor.copy(alpha = if (showHubPressTint) 0.34f else 0.14f),
                     radius = outerR
                 )
             }
 
             if (control.showStroke && customStrokeBitmap == null) {
                 drawCircle(
-                    color = resolvedStrokeColor.copy(alpha = if (isOpen || isSelected) 0.95f else 0.72f),
+                    color = resolvedStrokeColor.copy(alpha = if (showHubPressTint || isSelected) 0.95f else 0.72f),
                     radius = outerR,
-                    style = Stroke(width = if (isOpen) strokePx + 1.dp.toPx() else strokePx)
+                    style = Stroke(width = if (showHubPressTint) strokePx + 1.dp.toPx() else strokePx)
                 )
             }
 

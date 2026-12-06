@@ -1123,7 +1123,7 @@ fun ProfileMiniMapCanvas(
             val r = when (control.controlType) {
                 ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD -> 18.dp.toPx()
                 ControlType.ANALOG_STICK, ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> 14.dp.toPx()
-                ControlType.SHOULDER_PADDLE, ControlType.RADIAL_WHEEL -> 10.dp.toPx()
+                ControlType.SHOULDER_PADDLE, ControlType.RADIAL_WHEEL, ControlType.SCREEN_MIRROR -> 10.dp.toPx()
                 ControlType.BUTTON, ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> 7.5.dp.toPx()
             }
             drawCircle(

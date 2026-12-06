@@ -645,6 +645,7 @@ class CloudLayoutSyncRepository(
                 "customImageOpacity" to ctrl.customImageOpacity.toDouble(),
                 "showBackground" to ctrl.showBackground,
                 "showStroke" to ctrl.showStroke,
+                "showPressHighlight" to ctrl.showPressHighlight,
                 "strokeWidthDp" to ctrl.strokeWidthDp.toDouble(),
                 "customBackgroundOpacity" to ctrl.customBackgroundOpacity.toDouble(),
                 "customStrokeOpacity" to ctrl.customStrokeOpacity.toDouble(),
@@ -711,6 +712,38 @@ class CloudLayoutSyncRepository(
                         }
                     }
                 }
+            }
+            ctrl.mirrorConfig?.let { m ->
+                result["mirrorConfig"] = buildMap<String, Any> {
+                    put("enabled", m.enabled)
+                    put("sourceLeft", m.sourceLeft.toDouble())
+                    put("sourceTop", m.sourceTop.toDouble())
+                    put("sourceWidth", m.sourceWidth.toDouble())
+                    put("sourceHeight", m.sourceHeight.toDouble())
+                    put("selectionShape", m.selectionShape.name)
+                    if (m.freehandPoints.isNotEmpty()) {
+                        put("freehandPoints", m.freehandPoints.take(64).map { pt ->
+                            mapOf("x" to pt.x.toDouble(), "y" to pt.y.toDouble())
+                        })
+                    }
+                    put("displayLeft", m.displayLeft.toDouble())
+                    put("displayTop", m.displayTop.toDouble())
+                    put("displayWidth", m.displayWidth.toDouble())
+                    put("displayHeight", m.displayHeight.toDouble())
+                    put("mirrorOpacity", m.mirrorOpacity.toDouble())
+                    put("contentZoom", m.contentZoom.toDouble())
+                    put("hideUnderlyingVisuals", m.hideUnderlyingVisuals)
+                }
+            }
+            ctrl.hitboxConfig?.let { h ->
+                result["hitboxConfig"] = mapOf(
+                    "enabled" to h.enabled,
+                    "widthScale" to h.widthScale.toDouble(),
+                    "heightScale" to h.heightScale.toDouble(),
+                    "offsetXDp" to h.offsetXDp.toDouble(),
+                    "offsetYDp" to h.offsetYDp.toDouble(),
+                    "shape" to h.shape.name
+                )
             }
             return result
         }
@@ -845,6 +878,7 @@ class CloudLayoutSyncRepository(
             val customImageOpacity = ((map["customImageOpacity"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.10f, 1.0f)
             val showBackground = (map["showBackground"] as? Boolean) ?: true
             val showStroke = (map["showStroke"] as? Boolean) ?: true
+            val showPressHighlight = (map["showPressHighlight"] as? Boolean) ?: true
             val strokeWidthDp = ((map["strokeWidthDp"] as? Number)?.toFloat() ?: 1.8f).coerceIn(0.5f, 6.0f)
             val customBackgroundColorHex = (map["customBackgroundColorHex"] as? Number)?.toLong()
             val customStrokeColorHex = (map["customStrokeColorHex"] as? Number)?.toLong()
@@ -924,6 +958,47 @@ class CloudLayoutSyncRepository(
                 ?.take(8)
                 .orEmpty()
 
+            val mirrorConfig = (map["mirrorConfig"] as? Map<*, *>)?.let { mm ->
+                val freehandPts = (mm["freehandPoints"] as? List<*>)?.mapNotNull { entry ->
+                    val ptMap = entry as? Map<*, *> ?: return@mapNotNull null
+                    val px = (ptMap["x"] as? Number)?.toFloat() ?: return@mapNotNull null
+                    val py = (ptMap["y"] as? Number)?.toFloat() ?: return@mapNotNull null
+                    com.example.model.NormalizedPoint(px.coerceIn(0f, 1f), py.coerceIn(0f, 1f))
+                }?.take(64).orEmpty()
+                val shapeName = mm["selectionShape"] as? String
+                val selShape = com.example.model.MirrorSelectionShape.entries.firstOrNull { it.name == shapeName }
+                    ?: com.example.model.MirrorSelectionShape.RECTANGLE
+                com.example.model.ButtonMirrorConfig(
+                    enabled = (mm["enabled"] as? Boolean) ?: false,
+                    sourceLeft = ((mm["sourceLeft"] as? Number)?.toFloat() ?: 0.35f).coerceIn(0f, 0.96f),
+                    sourceTop = ((mm["sourceTop"] as? Number)?.toFloat() ?: 0.35f).coerceIn(0f, 0.96f),
+                    sourceWidth = ((mm["sourceWidth"] as? Number)?.toFloat() ?: 0.20f).coerceIn(0.03f, 1f),
+                    sourceHeight = ((mm["sourceHeight"] as? Number)?.toFloat() ?: 0.20f).coerceIn(0.03f, 1f),
+                    selectionShape = selShape,
+                    freehandPoints = freehandPts,
+                    displayLeft = ((mm["displayLeft"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 0.85f),
+                    displayTop = ((mm["displayTop"] as? Number)?.toFloat() ?: 0f).coerceIn(0f, 0.85f),
+                    displayWidth = ((mm["displayWidth"] as? Number)?.toFloat() ?: 1f).coerceIn(0.15f, 1f),
+                    displayHeight = ((mm["displayHeight"] as? Number)?.toFloat() ?: 1f).coerceIn(0.15f, 1f),
+                    mirrorOpacity = ((mm["mirrorOpacity"] as? Number)?.toFloat() ?: 1f).coerceIn(0.15f, 1f),
+                    contentZoom = ((mm["contentZoom"] as? Number)?.toFloat() ?: 1f).coerceIn(0.5f, 3f),
+                    hideUnderlyingVisuals = (mm["hideUnderlyingVisuals"] as? Boolean) ?: false
+                )
+            }
+            val hitboxConfig = (map["hitboxConfig"] as? Map<*, *>)?.let { hm ->
+                val hShapeName = hm["shape"] as? String
+                val hShape = com.example.model.HitboxShape.entries.firstOrNull { it.name == hShapeName }
+                    ?: com.example.model.HitboxShape.MATCH_VISUAL
+                com.example.model.CustomHitboxConfig(
+                    enabled = (hm["enabled"] as? Boolean) ?: false,
+                    widthScale = ((hm["widthScale"] as? Number)?.toFloat() ?: 1f).coerceIn(0.35f, 2.50f),
+                    heightScale = ((hm["heightScale"] as? Number)?.toFloat() ?: 1f).coerceIn(0.35f, 2.50f),
+                    offsetXDp = ((hm["offsetXDp"] as? Number)?.toFloat() ?: 0f).coerceIn(-60f, 60f),
+                    offsetYDp = ((hm["offsetYDp"] as? Number)?.toFloat() ?: 0f).coerceIn(-60f, 60f),
+                    shape = hShape
+                )
+            }
+
             return VirtualControl(
                 id = id,
                 label = label,
@@ -955,6 +1030,7 @@ class CloudLayoutSyncRepository(
                 customImageOpacity = customImageOpacity,
                 showBackground = showBackground,
                 showStroke = showStroke,
+                showPressHighlight = showPressHighlight,
                 strokeWidthDp = strokeWidthDp,
                 customBackgroundColorHex = customBackgroundColorHex,
                 customStrokeColorHex = customStrokeColorHex,
@@ -976,6 +1052,8 @@ class CloudLayoutSyncRepository(
                 dualActionHoldMs = dualActionHoldMs,
                 comboExtraBindings = comboExtraBindings,
                 radialSlots = radialSlots,
+                mirrorConfig = mirrorConfig,
+                hitboxConfig = hitboxConfig,
                 binding = binding
             )
         }
