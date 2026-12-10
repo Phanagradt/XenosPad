@@ -1123,7 +1123,7 @@ class ScreenCaptureService : Service() {
                             val sampleTime = vExtractor.sampleTime.coerceAtLeast(0L)
                             maxLocalPtsUs = maxOf(maxLocalPtsUs, sampleTime)
                             bufferInfo.presentationTimeUs = videoPtsOffsetUs + sampleTime
-                            bufferInfo.flags = vExtractor.sampleFlags
+                            bufferInfo.flags = extractorFlagsToCodecFlags(vExtractor.sampleFlags)
                             activeMuxer.writeSampleData(outVideoTrack, buffer, bufferInfo)
                             vExtractor.advance()
                         }
@@ -1157,7 +1157,7 @@ class ScreenCaptureService : Service() {
                                 val sampleTime = aExtractor.sampleTime.coerceAtLeast(0L)
                                 maxAudioLocalPtsUs = maxOf(maxAudioLocalPtsUs, sampleTime)
                                 bufferInfo.presentationTimeUs = audioPtsOffsetUs + sampleTime
-                                bufferInfo.flags = aExtractor.sampleFlags
+                                bufferInfo.flags = extractorFlagsToCodecFlags(aExtractor.sampleFlags)
                                 activeMuxer.writeSampleData(outAudioTrack, buffer, bufferInfo)
                                 aExtractor.advance()
                             }
@@ -1175,6 +1175,17 @@ class ScreenCaptureService : Service() {
             runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
         }
+    }
+
+    private fun extractorFlagsToCodecFlags(sampleFlags: Int): Int {
+        var codecFlags = 0
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+            codecFlags = codecFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return codecFlags
     }
 
     private fun clearRingBufferFiles() {

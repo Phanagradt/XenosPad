@@ -18,12 +18,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Person
@@ -60,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.cloud.CloudUserInfo
+import com.example.cloud.LayoutWorkshopRepository
 import com.example.cloud.WorkshopLayoutItem
 import com.example.model.BindingDomain
 import com.example.model.ControllerProfile
@@ -87,6 +91,7 @@ internal fun LayoutWorkshopTabContent(
     onDownloadLayout: (WorkshopLayoutItem) -> Unit,
     onToggleLike: (WorkshopLayoutItem) -> Unit,
     onDeleteLayout: (String) -> Unit,
+    onUpdateLayout: (WorkshopLayoutItem, String, String, GameGenre, String, ControllerProfile, () -> Unit) -> Unit = { _, _, _, _, _, _, _ -> },
     onOpenAuthorProfile: (String) -> Unit = {},
     topHeader: (@Composable () -> Unit)? = null
 ) {
@@ -95,6 +100,7 @@ internal fun LayoutWorkshopTabContent(
     var selectedGenre by remember { mutableStateOf<GameGenre?>(null) }
     var inspectingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
     var deletingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
+    var updatingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
 
     LaunchedEffect(cloudUser?.uid) {
         if (cloudUser != null && workshopLayouts.isEmpty()) {
@@ -306,6 +312,7 @@ internal fun LayoutWorkshopTabContent(
                         },
                         onDownload = { onDownloadLayout(item) },
                         onToggleLike = { onToggleLike(item) },
+                        onUpdate = { updatingLayout = item },
                         onDelete = { deletingLayout = item }
                     )
                 }
@@ -329,6 +336,25 @@ internal fun LayoutWorkshopTabContent(
             onOpenAuthorProfile = { uid ->
                 inspectingLayout = null
                 onOpenAuthorProfile(uid)
+            },
+            onUpdate = {
+                inspectingLayout = null
+                updatingLayout = liveItem
+            }
+        )
+    }
+
+    updatingLayout?.let { target ->
+        val liveTarget = workshopLayouts.firstOrNull { it.id == target.id } ?: target
+        UpdateWorkshopLayoutDialog(
+            item = liveTarget,
+            localProfiles = localProfiles,
+            isPublishing = isPublishing,
+            onDismiss = { updatingLayout = null },
+            onSaveUpdate = { name, gameTitle, genre, description, sourceProfile ->
+                onUpdateLayout(liveTarget, name, gameTitle, genre, description, sourceProfile) {
+                    updatingLayout = null
+                }
             }
         )
     }
@@ -340,6 +366,7 @@ internal fun LayoutWorkshopTabContent(
             onConfirm = {
                 onDeleteLayout(target.id)
                 if (inspectingLayout?.id == target.id) inspectingLayout = null
+                if (updatingLayout?.id == target.id) updatingLayout = null
                 deletingLayout = null
             },
             onDismiss = { deletingLayout = null }
@@ -356,6 +383,7 @@ private fun WorkshopLayoutCard(
     onOpenAuthorProfile: () -> Unit,
     onDownload: () -> Unit,
     onToggleLike: () -> Unit,
+    onUpdate: () -> Unit,
     onDelete: () -> Unit
 ) {
     val palette = rememberPlatformFeaturePalette()
@@ -411,15 +439,27 @@ private fun WorkshopLayoutCard(
                 )
             }
             if (isOwner) {
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.testTag("delete_workshop_layout_${item.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "Delete uploaded layout",
-                        tint = MaterialTheme.colorScheme.error
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onUpdate,
+                        modifier = Modifier.testTag("update_workshop_layout_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Update uploaded layout",
+                            tint = TacticalCyan
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_workshop_layout_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Delete uploaded layout",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
         }
@@ -531,6 +571,204 @@ private fun WorkshopLayoutCard(
             }
         }
     }
+}
+
+@Composable
+internal fun UpdateWorkshopLayoutDialog(
+    item: WorkshopLayoutItem,
+    localProfiles: List<ControllerProfile>,
+    isPublishing: Boolean,
+    onDismiss: () -> Unit,
+    onSaveUpdate: (
+        name: String,
+        gameTitle: String,
+        genre: GameGenre,
+        description: String,
+        sourceProfile: ControllerProfile
+    ) -> Unit
+) {
+    val palette = rememberPlatformFeaturePalette()
+    var name by remember(item.id) { mutableStateOf(item.name) }
+    var gameTitle by remember(item.id) { mutableStateOf(item.gameTitle) }
+    var selectedGenre by remember(item.id) { mutableStateOf(item.genre) }
+    var description by remember(item.id) { mutableStateOf(item.description) }
+    // null = keep currently uploaded controls; non-null = replace with chosen local layout's controls/settings
+    var selectedLocalProfileId by remember(item.id) { mutableStateOf<String?>(null) }
+
+    val selectedLocalProfile = remember(selectedLocalProfileId, localProfiles) {
+        localProfiles.firstOrNull { it.id == selectedLocalProfileId }
+    }
+    val effectiveSourceProfile = selectedLocalProfile ?: item.profile
+
+    AlertDialog(
+        onDismissRequest = { if (!isPublishing) onDismiss() },
+        title = { Text("Update Uploaded Layout") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Update button layout from one of your saved profiles, or keep the current uploaded controls:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item(key = "keep_current_controls") {
+                        val active = selectedLocalProfileId == null
+                        Surface(
+                            shape = palette.pillShape,
+                            color = if (active) palette.accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .clip(palette.pillShape)
+                                .border(
+                                    width = if (active) 1.5.dp else 1.dp,
+                                    color = if (active) palette.accent else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = palette.pillShape
+                                )
+                                .clickable { selectedLocalProfileId = null }
+                                .testTag("update_layout_keep_current_controls")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = "Keep Current Controls",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "${item.profile.controls.size} uploaded controls",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    items(localProfiles, key = { it.id }) { p ->
+                        val active = selectedLocalProfileId == p.id
+                        Surface(
+                            shape = palette.pillShape,
+                            color = if (active) palette.accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .clip(palette.pillShape)
+                                .border(
+                                    width = if (active) 1.5.dp else 1.dp,
+                                    color = if (active) palette.accent else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = palette.pillShape
+                                )
+                                .clickable { selectedLocalProfileId = p.id }
+                                .testTag("update_layout_source_${p.id}")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = p.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "${p.gameTitle} • ${p.controls.size} controls",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(82.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF0A0F18))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                ) {
+                    ProfileMiniMapCanvas(profile = effectiveSourceProfile, modifier = Modifier.fillMaxSize())
+                }
+
+                if (effectiveSourceProfile.controls.size > LayoutWorkshopRepository.MAX_WORKSHOP_CONTROLS) {
+                    Text(
+                        text = "Workshop layouts support up to ${LayoutWorkshopRepository.MAX_WORKSHOP_CONTROLS} controls; extra controls will be trimmed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TurboAmber
+                    )
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 80) name = it },
+                    label = { Text("Layout Name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("workshop_update_name_input")
+                )
+
+                OutlinedTextField(
+                    value = gameTitle,
+                    onValueChange = { if (it.length <= 100) gameTitle = it },
+                    label = { Text("Game Title") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("workshop_update_game_input")
+                )
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(GameGenre.entries, key = { it.name }) { genre ->
+                        FilterChip(
+                            selected = selectedGenre == genre,
+                            onClick = { selectedGenre = genre },
+                            label = { Text(genre.displayName, fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { if (it.length <= 400) description = it },
+                    label = { Text("Notes / Changelog (optional)") },
+                    placeholder = { Text("e.g., Adjusted trigger positions and added gyro toggle") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("workshop_update_description_input")
+                )
+
+                Text(
+                    text = "Existing likes (${item.likesCount}) and downloads (${item.downloadsCount}) will be preserved.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSaveUpdate(name, gameTitle, selectedGenre, description, effectiveSourceProfile)
+                },
+                enabled = name.isNotBlank() && gameTitle.isNotBlank() && !isPublishing,
+                modifier = Modifier.testTag("confirm_update_layout_workshop_button")
+            ) {
+                if (isPublishing) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text("Save Update")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isPublishing) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

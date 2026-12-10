@@ -2814,17 +2814,19 @@ class ExampleUnitTest {
         val restored = CloudLayoutSyncRepository.fromFirestoreDocumentMap("prof_mirror_hitbox", payload)
         assertNotNull(restored)
         val restoredBtn = restored!!.controls.first { it.id == mirroredBtn.id }
-        assertNotNull(restoredBtn.mirrorConfig)
-        assertEquals(com.example.model.MirrorSelectionShape.FREEHAND_POLYGON, restoredBtn.mirrorConfig!!.selectionShape)
-        assertEquals(localPts.size, restoredBtn.mirrorConfig!!.freehandPoints.size)
-        assertEquals(0.8f, restoredBtn.mirrorConfig!!.displayWidth, 0.001f)
-        assertEquals(1.4f, restoredBtn.mirrorConfig!!.contentZoom, 0.001f)
-        assertTrue(restoredBtn.mirrorConfig!!.hideUnderlyingVisuals)
-        assertNotNull(restoredBtn.hitboxConfig)
-        assertTrue(restoredBtn.hitboxConfig!!.enabled)
-        assertEquals(2.0f, restoredBtn.hitboxConfig!!.widthScale, 0.001f)
-        assertEquals(20f, restoredBtn.hitboxConfig!!.offsetXDp, 0.001f)
-        assertEquals(com.example.model.HitboxShape.CIRCLE, restoredBtn.hitboxConfig!!.shape)
+        val restoredMirror = restoredBtn.mirrorConfig
+        assertNotNull(restoredMirror)
+        assertEquals(com.example.model.MirrorSelectionShape.FREEHAND_POLYGON, restoredMirror!!.selectionShape)
+        assertEquals(localPts.size, restoredMirror.freehandPoints.size)
+        assertEquals(0.8f, restoredMirror.displayWidth, 0.001f)
+        assertEquals(1.4f, restoredMirror.contentZoom, 0.001f)
+        assertTrue(restoredMirror.hideUnderlyingVisuals)
+        val restoredHitbox = restoredBtn.hitboxConfig
+        assertNotNull(restoredHitbox)
+        assertTrue(restoredHitbox!!.enabled)
+        assertEquals(2.0f, restoredHitbox.widthScale, 0.001f)
+        assertEquals(20f, restoredHitbox.offsetXDp, 0.001f)
+        assertEquals(com.example.model.HitboxShape.CIRCLE, restoredHitbox.shape)
 
         // 6. Configurable Mirror FPS updates frame interval cleanly and clamps bounds
         com.example.capture.ScreenMirrorBridge.setTargetFps(10)
@@ -2836,6 +2838,151 @@ class ExampleUnitTest {
         com.example.capture.ScreenMirrorBridge.setTargetFps(999)
         assertEquals(60, com.example.capture.ScreenMirrorBridge.targetFps.value)
         com.example.capture.ScreenMirrorBridge.setTargetFps(30)
+    }
+
+    @Test
+    fun `toggle button with disableOnOtherToggle turns off when another toggle activates and syncs`() {
+        InputBridge.releaseAll()
+        val events = mutableListOf<Pair<Int, Boolean>>()
+        val fakeSink = object : InputBridge.WebInputSink {
+            override fun onGamepadButton(androidKeyCode: Int, isDown: Boolean) {}
+            override fun onKeyboardKey(androidKeyCode: Int, metaState: Int, isDown: Boolean) {
+                events += androidKeyCode to isDown
+            }
+            override fun onMouseButton(button: Int, isDown: Boolean) {}
+            override fun onMouseScroll(scrollUp: Boolean) {}
+            override fun onMouseMove(dxPx: Float, dyPx: Float) {}
+            override fun onAnalogStick(isLeft: Boolean, x: Float, y: Float) {}
+        }
+        InputBridge.attachWebInputSink(fakeSink)
+        try {
+            val bindA = CommandCatalog.findById("key_c")
+            val bindB = CommandCatalog.findById("key_shift")
+            val bindC = CommandCatalog.findById("key_e")
+
+            // Toggle C ON (disableOnOtherToggle = false) & Toggle A ON (disableOnOtherToggle = true)
+            assertTrue(InputBridge.toggleControl("btn_c", "C", bindC, disableOnOtherToggle = false))
+            assertTrue(InputBridge.toggleControl("btn_a", "A", bindA, disableOnOtherToggle = true))
+            assertTrue("btn_c" in InputBridge.toggledControlIds.value)
+            assertTrue("btn_a" in InputBridge.toggledControlIds.value)
+
+            events.clear()
+
+            // Toggle B ON -> A must automatically turn OFF (key UP before B's key DOWN), C must stay ON
+            assertTrue(InputBridge.toggleControl("btn_b", "B", bindB, disableOnOtherToggle = true))
+            assertFalse("Button A should auto-disable when B activates", "btn_a" in InputBridge.toggledControlIds.value)
+            assertFalse("Button A should no longer be pressed", "btn_a" in InputBridge.pressedControlIds.value)
+            assertTrue("Button B should now be active", "btn_b" in InputBridge.toggledControlIds.value)
+            assertTrue("Button C (option disabled) should remain active", "btn_c" in InputBridge.toggledControlIds.value)
+
+            val idxAUp = events.indexOfFirst { it.first == bindA.primaryKeyCode && !it.second }
+            val idxBDown = events.indexOfFirst { it.first == bindB.primaryKeyCode && it.second }
+            assertTrue("Button A release event must fire", idxAUp >= 0)
+            assertTrue("Button B press event must fire after A release", idxBDown > idxAUp)
+
+            // Toggling B OFF must NOT affect C
+            assertFalse(InputBridge.toggleControl("btn_b", "B", bindB, disableOnOtherToggle = true))
+            assertFalse("btn_b" in InputBridge.toggledControlIds.value)
+            assertTrue("btn_c" in InputBridge.toggledControlIds.value)
+
+            // Cloud Firestore round-trip preserves disableOnOtherToggle
+            val ctrlA = LayoutStudioHelper.createControlFromBinding(bindA).copy(
+                behavior = com.example.model.TriggerBehavior.TOGGLE,
+                disableOnOtherToggle = true
+            )
+            val profile = ControllerProfile(
+                id = "prof_exclusive_toggle",
+                name = "Toggle Test",
+                gameTitle = "Shooter",
+                genre = GameGenre.FPS,
+                controls = listOf(ctrlA)
+            )
+            val payload = CloudLayoutSyncRepository.toCreatePayload("uid_toggle", profile)
+            val restored = CloudLayoutSyncRepository.fromFirestoreDocumentMap("prof_exclusive_toggle", payload)
+            assertNotNull(restored)
+            assertTrue(restored!!.controls.first().disableOnOtherToggle)
+        } finally {
+            InputBridge.attachWebInputSink(null)
+            InputBridge.releaseAll()
+        }
+    }
+
+    @Test
+    fun `workshop layout update payload only touches Firestore rule allowed fields and enforces limits`() {
+        val allowedOwnerUpdateKeys = setOf(
+            "name", "gameTitle", "genre", "description", "globalOpacity",
+            "gridSnap", "controls", "published", "authorName",
+            "authorAvatarBase64", "updatedAt"
+        )
+        val bindA = CommandCatalog.findById("pad_a")
+        val oversizedControls = (1..45).map { idx ->
+            LayoutStudioHelper.createControlFromBinding(bindA).copy(id = "c_$idx", label = "B$idx")
+        }
+        val profile = ControllerProfile(
+            id = "prof_ws_update",
+            name = "Ignored Profile Name",
+            gameTitle = "Ignored Game",
+            genre = GameGenre.FPS,
+            controls = oversizedControls,
+            globalOpacity = 0.05f, // below rule minimum 0.2f -> should clamp
+            gridSnap = false
+        )
+
+        val payload = com.example.cloud.LayoutWorkshopRepository.buildUpdatePayload(
+            name = "A".repeat(120),
+            gameTitle = "G".repeat(150),
+            genre = GameGenre.ACTION_RPG,
+            description = "D".repeat(500),
+            sourceProfile = profile,
+            authorName = "Creator".repeat(20),
+            authorAvatarBase64 = null
+        )
+
+        // All keys must be strictly within Firestore owner update allowed list
+        assertTrue(
+            "Unexpected keys in update payload: ${payload.keys - allowedOwnerUpdateKeys}",
+            allowedOwnerUpdateKeys.containsAll(payload.keys)
+        )
+        // Immutable / counter keys must NEVER be included
+        assertFalse("ownerId" in payload)
+        assertFalse("createdAt" in payload)
+        assertFalse("likesCount" in payload)
+        assertFalse("downloadsCount" in payload)
+        assertFalse("authorAvatarBase64" in payload) // omitted when null
+
+        // Field constraints from isValidWorkshopLayout
+        assertEquals(80, (payload["name"] as String).length)
+        assertEquals(100, (payload["gameTitle"] as String).length)
+        assertEquals(400, (payload["description"] as String).length)
+        assertEquals(80, (payload["authorName"] as String).length)
+        assertEquals(GameGenre.ACTION_RPG.name, payload["genre"])
+        assertEquals(0.2, payload["globalOpacity"] as Double, 0.001)
+        assertEquals(false, payload["gridSnap"])
+        assertEquals(40, (payload["controls"] as List<*>).size)
+        assertTrue("updatedAt" in payload)
+
+        // Valid avatar is included; oversized avatar (> 70_000 chars) is safely omitted
+        val withAvatar = com.example.cloud.LayoutWorkshopRepository.buildUpdatePayload(
+            name = "Updated Claw",
+            gameTitle = "Apex Legends",
+            genre = GameGenre.FPS,
+            description = "v2",
+            sourceProfile = profile.copy(controls = oversizedControls.take(2), globalOpacity = 0.9f),
+            authorName = "ProCreator",
+            authorAvatarBase64 = "abc123base64"
+        )
+        assertEquals("abc123base64", withAvatar["authorAvatarBase64"])
+
+        val withHugeAvatar = com.example.cloud.LayoutWorkshopRepository.buildUpdatePayload(
+            name = "Updated Claw",
+            gameTitle = "Apex Legends",
+            genre = GameGenre.FPS,
+            description = "v2",
+            sourceProfile = profile.copy(controls = oversizedControls.take(2)),
+            authorName = "ProCreator",
+            authorAvatarBase64 = "x".repeat(75_000)
+        )
+        assertFalse("authorAvatarBase64" in withHugeAvatar)
     }
 }
 

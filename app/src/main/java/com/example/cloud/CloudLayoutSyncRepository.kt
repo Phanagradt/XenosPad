@@ -646,6 +646,7 @@ class CloudLayoutSyncRepository(
                 "showBackground" to ctrl.showBackground,
                 "showStroke" to ctrl.showStroke,
                 "showPressHighlight" to ctrl.showPressHighlight,
+                "disableOnOtherToggle" to ctrl.disableOnOtherToggle,
                 "strokeWidthDp" to ctrl.strokeWidthDp.toDouble(),
                 "customBackgroundOpacity" to ctrl.customBackgroundOpacity.toDouble(),
                 "customStrokeOpacity" to ctrl.customStrokeOpacity.toDouble(),
@@ -858,6 +859,7 @@ class CloudLayoutSyncRepository(
             val opacity = ((map["opacity"] as? Number)?.toFloat() ?: 0.82f).coerceIn(0.15f, 1.0f)
             val accent = ControlAccent.entries.firstOrNull { it.name == map["accent"] } ?: ControlAccent.LIME
             val behavior = TriggerBehavior.entries.firstOrNull { it.name == map["behavior"] } ?: TriggerBehavior.HOLD
+            val disableOnOtherToggle = (map["disableOnOtherToggle"] as? Boolean) ?: false
             val turboRateHz = ((map["turboRateHz"] as? Number)?.toInt() ?: 10).coerceIn(2, 30)
             val deadzone = ((map["deadzone"] as? Number)?.toFloat() ?: 0.12f).coerceIn(0.0f, 0.5f)
             val sensitivity = ((map["sensitivity"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.2f, 6.0f)
@@ -1031,6 +1033,7 @@ class CloudLayoutSyncRepository(
                 showBackground = showBackground,
                 showStroke = showStroke,
                 showPressHighlight = showPressHighlight,
+                disableOnOtherToggle = disableOnOtherToggle,
                 strokeWidthDp = strokeWidthDp,
                 customBackgroundColorHex = customBackgroundColorHex,
                 customStrokeColorHex = customStrokeColorHex,

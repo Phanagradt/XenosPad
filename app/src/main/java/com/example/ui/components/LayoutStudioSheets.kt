@@ -1526,6 +1526,57 @@ fun ControlInspectorSheetContent(
                         }
                     }
                 }
+                if (control.behavior == TriggerBehavior.TOGGLE) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = 1.dp,
+                                color = if (control.disableOnOtherToggle) {
+                                    TacticalCyan.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                                shape = MaterialTheme.shapes.medium
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
+                            ) {
+                                Text(
+                                    text = "Disable If Other Toggle Is Active",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (control.disableOnOtherToggle) TacticalCyan else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Automatically turns off this toggle whenever you activate another toggle button",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = control.disableOnOtherToggle,
+                                onCheckedChange = { enabled ->
+                                    onChange(control.copy(disableOnOtherToggle = enabled))
+                                },
+                                modifier = Modifier.testTag("inspector_disable_on_other_toggle_switch")
+                            )
+                        }
+                    }
+                }
                 if (control.behavior == TriggerBehavior.HOLD_AIM_RELEASE_FIRE) {
                     val effectiveFire = control.releaseBinding ?: InputBridge.defaultReleaseFireBindingFor(control.binding)
                     val quickFireOptions = remember {

@@ -1,6 +1,7 @@
 package com.example.capture
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -14,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.example.service.ScreenCaptureService
 
+@SuppressLint("InvalidFragmentVersionForActivityResult")
 class CaptureConsentActivity : ComponentActivity() {
 
     companion object {

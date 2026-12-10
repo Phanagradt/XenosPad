@@ -204,6 +204,7 @@ data class VirtualControl(
     val opacity: Float = 0.82f,
     val accent: ControlAccent = ControlAccent.LIME,
     val behavior: TriggerBehavior = TriggerBehavior.HOLD,
+    val disableOnOtherToggle: Boolean = false,
     val turboRateHz: Int = 10,
     val deadzone: Float = 0.12f,
     val sensitivity: Float = 1.0f,

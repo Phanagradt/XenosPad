@@ -136,6 +136,7 @@ import com.example.model.DirectChatThread
 import com.example.model.FriendRequestItem
 import com.example.model.FriendSummary
 import com.example.model.FriendshipRelation
+import com.example.model.GameGenre
 import com.example.model.PostComment
 import com.example.model.ProfileClipPost
 import com.example.model.ThemeComment
@@ -280,6 +281,7 @@ fun CommunityHubScreen(
     onPublishLayoutToWorkshop: (ControllerProfile, String, () -> Unit) -> Unit = { _, _, _ -> },
     onDownloadWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
     onToggleLikeWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
+    onUpdateWorkshopLayout: (WorkshopLayoutItem, String, String, GameGenre, String, ControllerProfile, () -> Unit) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteWorkshopLayout: (String) -> Unit = {},
     myFollowingUids: Set<String> = emptySet(),
     onToggleFollowCreator: (String, String) -> Unit = { _, _ -> },
@@ -481,6 +483,7 @@ fun CommunityHubScreen(
                             onOpenUploadPicker = { showUploadLayoutDialog = true },
                             onDownloadLayout = onDownloadWorkshopLayout,
                             onToggleLike = onToggleLikeWorkshopLayout,
+                            onUpdateLayout = onUpdateWorkshopLayout,
                             onDeleteLayout = onDeleteWorkshopLayout,
                             onOpenAuthorProfile = onOpenPublicProfile
                         )

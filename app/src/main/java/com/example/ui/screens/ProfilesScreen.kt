@@ -109,6 +109,7 @@ fun ProfilesScreen(
     onPublishLayoutToWorkshop: (ControllerProfile, String, () -> Unit) -> Unit = { _, _, _ -> },
     onDownloadWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
     onToggleLikeWorkshopLayout: (WorkshopLayoutItem) -> Unit = {},
+    onUpdateWorkshopLayout: (WorkshopLayoutItem, String, String, GameGenre, String, ControllerProfile, () -> Unit) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteWorkshopLayout: (String) -> Unit = {},
     onOpenAuthorProfile: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -224,6 +225,7 @@ fun ProfilesScreen(
                     },
                     onDownloadLayout = onDownloadWorkshopLayout,
                     onToggleLike = onToggleLikeWorkshopLayout,
+                    onUpdateLayout = onUpdateWorkshopLayout,
                     onDeleteLayout = onDeleteWorkshopLayout,
                     onOpenAuthorProfile = onOpenAuthorProfile,
                     topHeader = headerBlock

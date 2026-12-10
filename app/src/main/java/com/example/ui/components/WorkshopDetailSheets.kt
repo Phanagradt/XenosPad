@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Layers
@@ -83,7 +84,8 @@ fun WorkshopLayoutDetailSheet(
     onDownload: () -> Unit,
     onToggleLike: () -> Unit,
     onDelete: () -> Unit,
-    onOpenAuthorProfile: (String) -> Unit
+    onOpenAuthorProfile: (String) -> Unit,
+    onUpdate: (() -> Unit)? = null
 ) {
     val palette = rememberPlatformFeaturePalette(AppFeatureSection.PROFILES)
     val gamepadCount = item.profile.controls.count {
@@ -108,7 +110,7 @@ fun WorkshopLayoutDetailSheet(
                 .testTag("workshop_layout_detail_sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Title + Owner delete
+            // Title + Owner update/delete
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -128,12 +130,29 @@ fun WorkshopLayoutDetailSheet(
                     )
                 }
                 if (isOwner) {
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            Icons.Default.DeleteOutline,
-                            contentDescription = "Delete layout",
-                            tint = MacroCoral
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onUpdate != null) {
+                            IconButton(
+                                onClick = onUpdate,
+                                modifier = Modifier.testTag("layout_detail_update_icon_btn")
+                            ) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Update uploaded layout",
+                                    tint = TacticalCyan
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("layout_detail_delete_icon_btn")
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = "Delete layout",
+                                tint = MacroCoral
+                            )
+                        }
                     }
                 }
             }
@@ -246,6 +265,26 @@ fun WorkshopLayoutDetailSheet(
                     Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Download & Activate", fontWeight = FontWeight.ExtraBold)
+                }
+            }
+
+            if (isOwner && onUpdate != null) {
+                OutlinedButton(
+                    onClick = onUpdate,
+                    shape = palette.pillShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("layout_detail_update_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = null,
+                        tint = TacticalCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Update Uploaded Layout", fontWeight = FontWeight.Bold)
                 }
             }
         }

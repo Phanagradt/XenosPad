@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -44,8 +45,10 @@ class NexusGamepadImeService : InputMethodService() {
         })
         InputBridge.attachKeyboardController {
             mainHandler.post {
-                @Suppress("DEPRECATION")
-                requestShowSelf(InputMethodManager.SHOW_FORCED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    @Suppress("DEPRECATION")
+                    requestShowSelf(InputMethodManager.SHOW_FORCED)
+                }
             }
         }
     }

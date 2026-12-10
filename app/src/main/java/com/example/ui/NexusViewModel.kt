@@ -2772,6 +2772,51 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateWorkshopLayout(
+        existingItem: WorkshopLayoutItem,
+        name: String,
+        gameTitle: String,
+        genre: GameGenre,
+        description: String,
+        sourceProfile: ControllerProfile,
+        onUpdated: () -> Unit = {}
+    ) {
+        val user = _cloudUser.value
+        if (user == null) {
+            _snackbarMessage.value = "Sign in with Google to update layouts in the Workshop"
+            return
+        }
+        if (existingItem.ownerId != user.uid) {
+            _snackbarMessage.value = "Only the layout creator can update this upload"
+            return
+        }
+        if (_isPublishingLayout.value) return
+        viewModelScope.launch {
+            _isPublishingLayout.value = true
+            val authorName = _myPublicProfile.value?.username?.ifBlank { user.displayName } ?: user.displayName
+            val authorAvatar = _myPublicProfile.value?.avatarBase64
+            layoutWorkshopRepo.updateLayout(
+                existingItem = existingItem,
+                updatedName = name,
+                updatedGameTitle = gameTitle,
+                updatedGenre = genre,
+                updatedDescription = description,
+                sourceProfile = sourceProfile,
+                authorName = authorName,
+                authorAvatarBase64 = authorAvatar
+            ).onSuccess { updated ->
+                _workshopLayouts.update { list ->
+                    list.map { if (it.id == updated.id) updated else it }
+                }
+                _snackbarMessage.value = "Updated \"${updated.name}\" in the Layout Workshop!"
+                onUpdated()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Failed to update layout"
+            }
+            _isPublishingLayout.value = false
+        }
+    }
+
     fun downloadWorkshopLayout(item: WorkshopLayoutItem, activateImmediately: Boolean = true) {
         viewModelScope.launch {
             val importedControls = item.profile.controls.map { ctrl ->

@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -225,6 +226,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val isGamepad = (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
@@ -955,6 +957,7 @@ private fun NexusPadAppShell(
                                     viewModel.downloadWorkshopLayout(item, activateImmediately = true)
                                 },
                                 onToggleLikeWorkshopLayout = viewModel::toggleLikeWorkshopLayout,
+                                onUpdateWorkshopLayout = viewModel::updateWorkshopLayout,
                                 onDeleteWorkshopLayout = viewModel::deleteWorkshopLayout,
                                 onOpenAuthorProfile = { uid ->
                                     navController.navigate(NexusRoutes.userProfile(uid))
@@ -1277,6 +1280,7 @@ private fun NexusPadAppShell(
                                     viewModel.downloadWorkshopLayout(item, activateImmediately = true)
                                 },
                                 onToggleLikeWorkshopLayout = viewModel::toggleLikeWorkshopLayout,
+                                onUpdateWorkshopLayout = viewModel::updateWorkshopLayout,
                                 onDeleteWorkshopLayout = viewModel::deleteWorkshopLayout,
                                 myFollowingUids = myFollowingUids,
                                 onToggleFollowCreator = viewModel::toggleFollowCreator,

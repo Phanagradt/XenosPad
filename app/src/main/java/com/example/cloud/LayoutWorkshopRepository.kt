@@ -28,13 +28,15 @@ data class WorkshopLayoutItem(
     val profile: ControllerProfile,
     val likesCount: Int = 0,
     val downloadsCount: Int = 0,
-    val createdAtMs: Long = 0L
+    val createdAtMs: Long = 0L,
+    val updatedAtMs: Long = createdAtMs
 )
 
 /**
  * Community Layout Workshop repository backed by Firestore /layout_workshop/{layoutId}.
- * Allows signed-in users to upload their controller layouts, browse/search community layouts,
- * like layouts, download/import them straight into local Profiles, and delete their own uploads.
+ * Allows signed-in users to upload their controller layouts, update their uploaded layouts in place,
+ * browse/search community layouts, like layouts, download/import them straight into local Profiles,
+ * and delete their own uploads.
  */
 class LayoutWorkshopRepository(
     private val db: FirebaseFirestore,
@@ -99,7 +101,10 @@ class LayoutWorkshopRepository(
             "description" to safeDesc,
             "globalOpacity" to profile.globalOpacity.toDouble().coerceIn(0.2, 1.0),
             "gridSnap" to profile.gridSnap,
-            "controls" to CloudLayoutSyncRepository.serializeControls(profile.controls),
+            "controls" to CloudLayoutSyncRepository.serializeControls(
+                controls = profile.controls.take(MAX_WORKSHOP_CONTROLS),
+                layers = profile.layers
+            ),
             "published" to true,
             "likesCount" to 0,
             "downloadsCount" to 0,
@@ -123,16 +128,93 @@ class LayoutWorkshopRepository(
                     gameTitle = safeGame,
                     genre = profile.genre,
                     description = safeDesc,
-                    profile = profile.copy(id = "ws_$docId", isActive = false, updatedAt = nowMs),
+                    profile = profile.copy(
+                        id = "ws_$docId",
+                        controls = profile.controls.take(MAX_WORKSHOP_CONTROLS),
+                        isActive = false,
+                        updatedAt = nowMs
+                    ),
                     likesCount = 0,
                     downloadsCount = 0,
-                    createdAtMs = nowMs
+                    createdAtMs = nowMs,
+                    updatedAtMs = nowMs
                 )
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Updates an already uploaded Workshop layout in place, preserving its document ID,
+     * likesCount, downloadsCount, and createdAt timestamp.
+     */
+    suspend fun updateLayout(
+        existingItem: WorkshopLayoutItem,
+        updatedName: String,
+        updatedGameTitle: String,
+        updatedGenre: GameGenre,
+        updatedDescription: String,
+        sourceProfile: ControllerProfile,
+        authorName: String,
+        authorAvatarBase64: String?
+    ): Result<WorkshopLayoutItem> {
+        val uid = runCatching { requireUid() }.getOrElse { return Result.failure(it) }
+        if (existingItem.ownerId != uid) {
+            return Result.failure(IllegalStateException("Only the layout creator can update this upload."))
+        }
+        val docId = existingItem.id
+        val path = "$COLLECTION_LAYOUT_WORKSHOP/$docId"
+        val payload = buildUpdatePayload(
+            name = updatedName,
+            gameTitle = updatedGameTitle,
+            genre = updatedGenre,
+            description = updatedDescription,
+            sourceProfile = sourceProfile,
+            authorName = authorName,
+            authorAvatarBase64 = authorAvatarBase64
+        )
+
+        return try {
+            db.collection(COLLECTION_LAYOUT_WORKSHOP).document(docId).update(payload).await()
+            val nowMs = System.currentTimeMillis()
+            val safeAuthor = payload["authorName"] as String
+            val safeName = payload["name"] as String
+            val safeGame = payload["gameTitle"] as String
+            val safeDesc = payload["description"] as String
+            val safeAvatar = (payload["authorAvatarBase64"] as? String) ?: existingItem.authorAvatarBase64
+            val safeOpacity = (payload["globalOpacity"] as Double).toFloat()
+            val safeControls = sourceProfile.controls.take(MAX_WORKSHOP_CONTROLS)
+
+            Result.success(
+                existingItem.copy(
+                    authorName = safeAuthor,
+                    authorAvatarBase64 = safeAvatar,
+                    name = safeName,
+                    gameTitle = safeGame,
+                    genre = updatedGenre,
+                    description = safeDesc,
+                    profile = sourceProfile.copy(
+                        id = "ws_$docId",
+                        name = safeName,
+                        gameTitle = safeGame,
+                        genre = updatedGenre,
+                        controls = safeControls,
+                        globalOpacity = safeOpacity,
+                        gridSnap = sourceProfile.gridSnap,
+                        isActive = false,
+                        updatedAt = nowMs
+                    ),
+                    updatedAtMs = nowMs
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -217,6 +299,46 @@ class LayoutWorkshopRepository(
 
     companion object {
         private const val COLLECTION_LAYOUT_WORKSHOP = "layout_workshop"
+        const val MAX_WORKSHOP_CONTROLS = 40
+
+        /**
+         * Builds the Firestore update map using ONLY keys permitted by /layout_workshop/{layoutId}
+         * owner update security rules, keeping ownerId, createdAt, likesCount, and downloadsCount intact.
+         */
+        fun buildUpdatePayload(
+            name: String,
+            gameTitle: String,
+            genre: GameGenre,
+            description: String,
+            sourceProfile: ControllerProfile,
+            authorName: String,
+            authorAvatarBase64: String?
+        ): Map<String, Any> {
+            val safeAuthor = authorName.trim().ifEmpty { "XenosPad Player" }.take(80)
+            val safeName = name.trim().ifEmpty { "Custom Layout" }.take(80)
+            val safeGame = gameTitle.trim().ifEmpty { "Cloud Game" }.take(100)
+            val safeDesc = description.trim().take(400)
+            val safeAvatar = authorAvatarBase64?.takeIf { it.isNotBlank() && it.length <= 70_000 }
+
+            val payload = mutableMapOf<String, Any>(
+                "authorName" to safeAuthor,
+                "name" to safeName,
+                "gameTitle" to safeGame,
+                "genre" to genre.name.take(32),
+                "description" to safeDesc,
+                "globalOpacity" to sourceProfile.globalOpacity.toDouble().coerceIn(0.2, 1.0),
+                "gridSnap" to sourceProfile.gridSnap,
+                "controls" to CloudLayoutSyncRepository.serializeControls(
+                    controls = sourceProfile.controls.take(MAX_WORKSHOP_CONTROLS),
+                    layers = sourceProfile.layers
+                ),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (safeAvatar != null) {
+                payload["authorAvatarBase64"] = safeAvatar
+            }
+            return payload
+        }
 
         fun fromDocumentMap(documentId: String, data: Map<String, Any?>): WorkshopLayoutItem? {
             if (documentId.isBlank()) return null
@@ -239,6 +361,7 @@ class LayoutWorkshopRepository(
             val likesCount = ((data["likesCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
             val downloadsCount = ((data["downloadsCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
             val createdAtMs = (data["createdAt"] as? Timestamp)?.toDate()?.time ?: System.currentTimeMillis()
+            val updatedAtMs = (data["updatedAt"] as? Timestamp)?.toDate()?.time ?: createdAtMs
 
             val profile = ControllerProfile(
                 id = "ws_$documentId",
@@ -249,7 +372,7 @@ class LayoutWorkshopRepository(
                 globalOpacity = globalOpacity,
                 gridSnap = gridSnap,
                 isActive = false,
-                updatedAt = createdAtMs
+                updatedAt = updatedAtMs
             )
 
             return WorkshopLayoutItem(
@@ -264,7 +387,8 @@ class LayoutWorkshopRepository(
                 profile = profile,
                 likesCount = likesCount,
                 downloadsCount = downloadsCount,
-                createdAtMs = createdAtMs
+                createdAtMs = createdAtMs,
+                updatedAtMs = updatedAtMs
             )
         }
     }

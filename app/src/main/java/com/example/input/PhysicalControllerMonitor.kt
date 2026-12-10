@@ -2,6 +2,7 @@ package com.example.input
 
 import android.content.Context
 import android.hardware.input.InputManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.InputDevice
@@ -74,7 +75,11 @@ object PhysicalControllerMonitor {
                     name = cleanName,
                     vendorId = dev.vendorId,
                     productId = dev.productId,
-                    isBluetoothOrExternal = dev.isExternal
+                    isBluetoothOrExternal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        dev.isExternal
+                    } else {
+                        !dev.isVirtual
+                    }
                 )
             }
         }

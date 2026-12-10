@@ -101,8 +101,17 @@ object InputBridge {
     private val _pressedControlIds = MutableStateFlow<Set<String>>(emptySet())
     val pressedControlIds: StateFlow<Set<String>> = _pressedControlIds.asStateFlow()
 
+    private data class ActiveToggleEntry(
+        val controlId: String,
+        val sourceLabel: String,
+        val binding: InputBinding,
+        val extraBindings: List<InputBinding>,
+        val disableOnOtherToggle: Boolean
+    )
+
     private val _toggledControlIds = MutableStateFlow<Set<String>>(emptySet())
     val toggledControlIds: StateFlow<Set<String>> = _toggledControlIds.asStateFlow()
+    private val activeToggleEntries = ConcurrentHashMap<String, ActiveToggleEntry>()
 
     private val _leftStick = MutableStateFlow(StickState())
     val leftStick: StateFlow<StickState> = _leftStick.asStateFlow()
@@ -462,31 +471,53 @@ object InputBridge {
         controlId: String,
         sourceLabel: String,
         binding: InputBinding,
-        extraBindings: List<InputBinding> = emptyList()
+        extraBindings: List<InputBinding> = emptyList(),
+        disableOnOtherToggle: Boolean = false
     ): Boolean {
         val willBeActive = controlId !in _toggledControlIds.value
-        _toggledControlIds.update { current ->
-            if (willBeActive) current + controlId else current - controlId
-        }
         if (willBeActive) {
+            // Auto-disable any other currently-active toggle that opted into "disable if other toggle is active"
+            val toDisable = activeToggleEntries.values.filter {
+                it.controlId != controlId && it.disableOnOtherToggle
+            }
+            toDisable.forEach { other ->
+                activeToggleEntries.remove(other.controlId)
+                _toggledControlIds.update { it - other.controlId }
+                _pressedControlIds.update { it - other.controlId }
+                if (activeAdsControlIds.remove(other.controlId)) {
+                    _isAdsActive.value = activeAdsControlIds.isNotEmpty()
+                }
+                other.extraBindings.asReversed().forEach { extra ->
+                    dispatchBindingAction("${other.sourceLabel}+${extra.codeLabel}", extra, isDown = false)
+                }
+                dispatchBindingAction(other.sourceLabel, other.binding, isDown = false)
+            }
+
+            activeToggleEntries[controlId] = ActiveToggleEntry(
+                controlId = controlId,
+                sourceLabel = sourceLabel,
+                binding = binding,
+                extraBindings = extraBindings,
+                disableOnOtherToggle = disableOnOtherToggle
+            )
+            _toggledControlIds.update { it + controlId }
             _pressedControlIds.update { it + controlId }
             if (isAdsBinding(sourceLabel, binding)) {
                 activeAdsControlIds += controlId
                 _isAdsActive.value = activeAdsControlIds.isNotEmpty()
             }
             emitVisualizerKeyEvent(sourceLabel.ifBlank { binding.codeLabel })
-        } else {
-            _pressedControlIds.update { it - controlId }
-            if (activeAdsControlIds.remove(controlId)) {
-                _isAdsActive.value = activeAdsControlIds.isNotEmpty()
-            }
-        }
-        if (willBeActive) {
             dispatchBindingAction(sourceLabel, binding, isDown = true)
             extraBindings.forEach { extra ->
                 dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = true)
             }
         } else {
+            activeToggleEntries.remove(controlId)
+            _toggledControlIds.update { it - controlId }
+            _pressedControlIds.update { it - controlId }
+            if (activeAdsControlIds.remove(controlId)) {
+                _isAdsActive.value = activeAdsControlIds.isNotEmpty()
+            }
             extraBindings.asReversed().forEach { extra ->
                 dispatchBindingAction("$sourceLabel+${extra.codeLabel}", extra, isDown = false)
             }
@@ -698,6 +729,7 @@ object InputBridge {
         val wasPressed = control.id in _pressedControlIds.value
         val wasToggled = control.id in _toggledControlIds.value
         if (wasToggled) {
+            activeToggleEntries.remove(control.id)
             _toggledControlIds.update { it - control.id }
         }
         if (wasPressed || wasToggled) {
@@ -1240,6 +1272,7 @@ object InputBridge {
         activeDownTimes.clear()
         _pressedControlIds.value = emptySet()
         _toggledControlIds.value = emptySet()
+        activeToggleEntries.clear()
         _activeClusterDirections.value = emptyMap()
         _leftStick.value = StickState()
         _rightStick.value = StickState()

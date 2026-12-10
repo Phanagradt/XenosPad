@@ -347,10 +347,11 @@ fun VirtualControlCanvasItem(
                             }
                             TriggerBehavior.TOGGLE -> {
                                 InputBridge.toggleControl(
-                                    currentControl.id,
-                                    currentControl.label,
-                                    currentControl.binding,
-                                    extras
+                                    controlId = currentControl.id,
+                                    sourceLabel = currentControl.label,
+                                    binding = currentControl.binding,
+                                    extraBindings = currentControl.comboExtraBindings,
+                                    disableOnOtherToggle = currentControl.disableOnOtherToggle
                                 )
                             }
                             TriggerBehavior.TURBO -> {
