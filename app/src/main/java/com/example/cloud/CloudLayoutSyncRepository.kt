@@ -635,6 +635,11 @@ class CloudLayoutSyncRepository(
                 "touchpadMode" to ctrl.touchpadMode.name,
                 "touchpadTapToClickEnabled" to ctrl.touchpadTapToClickEnabled,
                 "touchpadTwoFingerRightClickEnabled" to ctrl.touchpadTwoFingerRightClickEnabled,
+                "touchpadYSensitivityScale" to ctrl.touchpadYSensitivityScale.toDouble(),
+                "touchpadAcceleration" to ctrl.touchpadAcceleration.toDouble(),
+                "touchpadSmoothing" to ctrl.touchpadSmoothing.toDouble(),
+                "touchpadFlickInertiaEnabled" to ctrl.touchpadFlickInertiaEnabled,
+                "touchpadEdgeTurnEnabled" to ctrl.touchpadEdgeTurnEnabled,
                 "dragToAimEnabled" to ctrl.dragToAimEnabled,
                 "dragAimMode" to ctrl.dragAimMode.name,
                 "dragAimSensitivity" to ctrl.dragAimSensitivity.toDouble(),
@@ -862,12 +867,17 @@ class CloudLayoutSyncRepository(
             val disableOnOtherToggle = (map["disableOnOtherToggle"] as? Boolean) ?: false
             val turboRateHz = ((map["turboRateHz"] as? Number)?.toInt() ?: 10).coerceIn(2, 30)
             val deadzone = ((map["deadzone"] as? Number)?.toFloat() ?: 0.12f).coerceIn(0.0f, 0.5f)
-            val sensitivity = ((map["sensitivity"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.2f, 6.0f)
+            val sensitivity = ((map["sensitivity"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.2f, 8.0f)
             val hapticOnPress = (map["hapticOnPress"] as? Boolean) ?: true
             val invertY = (map["invertY"] as? Boolean) ?: false
             val touchpadMode = TouchpadMode.entries.firstOrNull { it.name == map["touchpadMode"] } ?: TouchpadMode.MOUSE
             val touchpadTapToClickEnabled = (map["touchpadTapToClickEnabled"] as? Boolean) ?: true
             val touchpadTwoFingerRightClickEnabled = (map["touchpadTwoFingerRightClickEnabled"] as? Boolean) ?: true
+            val touchpadYSensitivityScale = ((map["touchpadYSensitivityScale"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.30f, 1.50f)
+            val touchpadAcceleration = ((map["touchpadAcceleration"] as? Number)?.toFloat() ?: 0.25f).coerceIn(0.0f, 1.50f)
+            val touchpadSmoothing = ((map["touchpadSmoothing"] as? Number)?.toFloat() ?: 0.12f).coerceIn(0.0f, 0.75f)
+            val touchpadFlickInertiaEnabled = (map["touchpadFlickInertiaEnabled"] as? Boolean) ?: true
+            val touchpadEdgeTurnEnabled = (map["touchpadEdgeTurnEnabled"] as? Boolean) ?: false
             val dragToAimEnabled = (map["dragToAimEnabled"] as? Boolean) ?: false
             val dragAimMode = TouchpadMode.entries.firstOrNull { it.name == map["dragAimMode"] } ?: TouchpadMode.MOUSE
             val dragAimSensitivity = ((map["dragAimSensitivity"] as? Number)?.toFloat() ?: 1.4f).coerceIn(0.4f, 6.0f)
@@ -1020,6 +1030,11 @@ class CloudLayoutSyncRepository(
                 touchpadMode = touchpadMode,
                 touchpadTapToClickEnabled = touchpadTapToClickEnabled,
                 touchpadTwoFingerRightClickEnabled = touchpadTwoFingerRightClickEnabled,
+                touchpadYSensitivityScale = touchpadYSensitivityScale,
+                touchpadAcceleration = touchpadAcceleration,
+                touchpadSmoothing = touchpadSmoothing,
+                touchpadFlickInertiaEnabled = touchpadFlickInertiaEnabled,
+                touchpadEdgeTurnEnabled = touchpadEdgeTurnEnabled,
                 dragToAimEnabled = dragToAimEnabled,
                 dragAimMode = dragAimMode,
                 dragAimSensitivity = dragAimSensitivity,

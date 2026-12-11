@@ -212,4 +212,89 @@ object TouchpadSwipePlanner {
             nextAnchorY = reAnchorY
         )
     }
+
+    data class CamProcessedDelta(
+        val dx: Float,
+        val dy: Float,
+        val smoothedX: Float,
+        val smoothedY: Float
+    )
+
+    /**
+     * Processes a raw touch-screen camera drag delta with micro-jitter suppression,
+     * independent vertical Y-axis scaling, speed-based flick acceleration, and EMA smoothing.
+     */
+    fun processCameraDelta(
+        rawDx: Float,
+        rawDy: Float,
+        elapsedMs: Long,
+        deadzone: Float,
+        ySensitivityScale: Float,
+        acceleration: Float,
+        smoothing: Float,
+        prevSmoothedX: Float,
+        prevSmoothedY: Float
+    ): CamProcessedDelta {
+        val jitterThresholdPx = deadzone.coerceIn(0f, 0.4f) * 3.5f
+        val mag = hypot(rawDx, rawDy)
+        if (mag < jitterThresholdPx) {
+            val decay = smoothing.coerceIn(0f, 0.75f) * 0.5f
+            return CamProcessedDelta(
+                dx = 0f,
+                dy = 0f,
+                smoothedX = prevSmoothedX * decay,
+                smoothedY = prevSmoothedY * decay
+            )
+        }
+
+        val effectiveScale = ((mag - jitterThresholdPx) / mag).coerceIn(0f, 1f)
+        var adjX = rawDx * effectiveScale
+        var adjY = rawDy * effectiveScale * ySensitivityScale.coerceIn(0.30f, 1.50f)
+
+        val clampedAccel = acceleration.coerceIn(0f, 1.5f)
+        if (clampedAccel > 0.001f) {
+            val dt = elapsedMs.coerceIn(4L, 50L).toFloat()
+            val speedPxPerMs = mag / dt
+            val ramp = ((speedPxPerMs - 0.45f) / 2.35f).coerceIn(0f, 1f)
+            val accelMultiplier = 1f + clampedAccel * ramp * ramp
+            adjX *= accelMultiplier
+            adjY *= accelMultiplier
+        }
+
+        val clampedSmooth = smoothing.coerceIn(0f, 0.75f)
+        val alpha = (1f - clampedSmooth).coerceIn(0.25f, 1f)
+        val outX = prevSmoothedX + (adjX - prevSmoothedX) * alpha
+        val outY = prevSmoothedY + (adjY - prevSmoothedY) * alpha
+        return CamProcessedDelta(
+            dx = outX,
+            dy = outY,
+            smoothedX = outX,
+            smoothedY = outY
+        )
+    }
+
+    /**
+     * Computes continuous horizontal edge-turn delta (px per 16ms tick) when holding
+     * a thumb inside the left/right edge margin of the touch camera area.
+     */
+    fun computeEdgeAutoTurnDx(
+        fingerX: Float,
+        zoneWidthPx: Float,
+        edgeMarginFraction: Float = 0.14f,
+        maxSpeedPxPerTick: Float = 14f
+    ): Float {
+        if (zoneWidthPx <= 1f) return 0f
+        val marginPx = (zoneWidthPx * edgeMarginFraction.coerceIn(0.05f, 0.30f)).coerceAtLeast(18f)
+        return when {
+            fingerX < marginPx -> {
+                val t = ((marginPx - fingerX) / marginPx).coerceIn(0f, 1f)
+                -maxSpeedPxPerTick * t * t
+            }
+            fingerX > zoneWidthPx - marginPx -> {
+                val t = ((fingerX - (zoneWidthPx - marginPx)) / marginPx).coerceIn(0f, 1f)
+                maxSpeedPxPerTick * t * t
+            }
+            else -> 0f
+        }
+    }
 }

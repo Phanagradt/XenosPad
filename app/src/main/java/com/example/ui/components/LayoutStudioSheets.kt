@@ -1868,7 +1868,7 @@ fun ControlInspectorSheetContent(
             if (isTouchpadLike) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Trackpad Behavior", style = MaterialTheme.typography.titleSmall)
+                        Text("Touch Screen Cam Area", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1886,16 +1886,215 @@ fun ControlInspectorSheetContent(
                         }
                         Text(
                             text = if (control.touchpadMode == TouchpadMode.MOUSE) {
-                                "Full Mouse: unbounded 360° camera look & cursor movement. Higher sensitivity turns the camera further around without hitting a screen-edge wall."
+                                "Full Mouse: unbounded 360° touch camera with jitter filtering, independent Y-axis ratio, speed acceleration, and seamless multi-finger handoff."
                             } else {
-                                "Right Analog Stick: smooth floating right thumbstick with follow-anchor (max turn speed follows the game's controller sensitivity)."
+                                "Right Analog Stick: smooth floating right thumbstick with dynamic follow-anchor and independent vertical pitch scaling."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
+                        // Quick one-tap Camera Feel Presets
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        onChange(
+                                            control.copy(
+                                                touchpadMode = TouchpadMode.MOUSE,
+                                                sensitivity = 1.2f,
+                                                touchpadYSensitivityScale = 0.75f,
+                                                touchpadAcceleration = 0.0f,
+                                                touchpadSmoothing = 0.18f,
+                                                deadzone = 0.08f,
+                                                touchpadFlickInertiaEnabled = false,
+                                                touchpadEdgeTurnEnabled = false
+                                            )
+                                        )
+                                    },
+                                    label = { Text("Precision FPS", fontSize = 11.sp) },
+                                    modifier = Modifier.testTag("inspector_cam_preset_precision")
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        onChange(
+                                            control.copy(
+                                                touchpadMode = TouchpadMode.MOUSE,
+                                                sensitivity = 1.8f,
+                                                touchpadYSensitivityScale = 0.85f,
+                                                touchpadAcceleration = 0.35f,
+                                                touchpadSmoothing = 0.12f,
+                                                deadzone = 0.06f,
+                                                touchpadFlickInertiaEnabled = true,
+                                                touchpadEdgeTurnEnabled = false
+                                            )
+                                        )
+                                    },
+                                    label = { Text("Balanced", fontSize = 11.sp) },
+                                    modifier = Modifier.testTag("inspector_cam_preset_balanced")
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        onChange(
+                                            control.copy(
+                                                touchpadMode = TouchpadMode.MOUSE,
+                                                sensitivity = 3.2f,
+                                                touchpadYSensitivityScale = 0.80f,
+                                                touchpadAcceleration = 0.75f,
+                                                touchpadSmoothing = 0.08f,
+                                                deadzone = 0.05f,
+                                                touchpadFlickInertiaEnabled = true,
+                                                touchpadEdgeTurnEnabled = true
+                                            )
+                                        )
+                                    },
+                                    label = { Text("Fast 360°", fontSize = 11.sp) },
+                                    modifier = Modifier.testTag("inspector_cam_preset_fast360")
+                                )
+                            }
+                        }
+
                         if (control.touchpadMode == TouchpadMode.MOUSE) {
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(2.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        MaterialTheme.shapes.medium
+                                    )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text("Camera Motion & Edge Controls", style = MaterialTheme.typography.titleSmall)
+
+                                    var accelDraft by remember(control.id) {
+                                        mutableFloatStateOf(control.touchpadAcceleration.coerceIn(0f, 1.5f))
+                                    }
+                                    var accelDragging by remember(control.id) { mutableStateOf(false) }
+                                    LaunchedEffect(control.touchpadAcceleration, accelDragging) {
+                                        if (!accelDragging) accelDraft = control.touchpadAcceleration.coerceIn(0f, 1.5f)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Flick Acceleration", style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                "Slow drag stays precise; fast flick spins further",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text("${(accelDraft * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = TacticalCyan)
+                                    }
+                                    SmoothSlider(
+                                        value = control.touchpadAcceleration.coerceIn(0f, 1.5f),
+                                        onValueChange = { v ->
+                                            accelDragging = true
+                                            accelDraft = v
+                                        },
+                                        onValueChangeFinished = { v ->
+                                            accelDragging = false
+                                            accelDraft = v
+                                            onChange(control.copy(touchpadAcceleration = v))
+                                        },
+                                        valueRange = 0f..1.5f,
+                                        accentColor = TacticalCyan
+                                    )
+
+                                    var smoothDraft by remember(control.id) {
+                                        mutableFloatStateOf(control.touchpadSmoothing.coerceIn(0f, 0.75f))
+                                    }
+                                    var smoothDragging by remember(control.id) { mutableStateOf(false) }
+                                    LaunchedEffect(control.touchpadSmoothing, smoothDragging) {
+                                        if (!smoothDragging) smoothDraft = control.touchpadSmoothing.coerceIn(0f, 0.75f)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Anti-Jitter Smoothing", style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                "Filters micro thumb shake for steadier aim",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text("${(smoothDraft * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = GeForceLime)
+                                    }
+                                    SmoothSlider(
+                                        value = control.touchpadSmoothing.coerceIn(0f, 0.75f),
+                                        onValueChange = { v ->
+                                            smoothDragging = true
+                                            smoothDraft = v
+                                        },
+                                        onValueChangeFinished = { v ->
+                                            smoothDragging = false
+                                            smoothDraft = v
+                                            onChange(control.copy(touchpadSmoothing = v))
+                                        },
+                                        valueRange = 0f..0.75f,
+                                        accentColor = GeForceLime
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Flick Inertia / Coasting", style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                "Disable for instant stop when lifting your thumb",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = control.touchpadFlickInertiaEnabled,
+                                            onCheckedChange = { onChange(control.copy(touchpadFlickInertiaEnabled = it)) },
+                                            modifier = Modifier.testTag("inspector_touchpad_inertia_switch")
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Edge Auto-Turn", style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                "Keep turning smoothly while holding thumb near left/right edge",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = control.touchpadEdgeTurnEnabled,
+                                            onCheckedChange = { onChange(control.copy(touchpadEdgeTurnEnabled = it)) },
+                                            modifier = Modifier.testTag("inspector_touchpad_edge_turn_switch")
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(2.dp))
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 shape = MaterialTheme.shapes.medium,
@@ -1962,32 +2161,32 @@ fun ControlInspectorSheetContent(
             }
 
             item {
-                val maxSens = if (isTouchpadLike) 6.0f else 2.5f
+                val maxSens = if (isTouchpadLike) 8.0f else 2.5f
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    var deadzoneDraft by remember(control.id) { mutableFloatStateOf(control.deadzone.coerceIn(0.02f, 0.40f)) }
+                    var deadzoneDraft by remember(control.id) { mutableFloatStateOf(control.deadzone.coerceIn(0.0f, 0.40f)) }
                     var deadzoneDragging by remember(control.id) { mutableStateOf(false) }
                     LaunchedEffect(control.deadzone, deadzoneDragging) {
-                        if (!deadzoneDragging) deadzoneDraft = control.deadzone.coerceIn(0.02f, 0.40f)
+                        if (!deadzoneDragging) deadzoneDraft = control.deadzone.coerceIn(0.0f, 0.40f)
                     }
                     var sensDraft by remember(control.id, maxSens) {
-                        mutableFloatStateOf(control.sensitivity.coerceIn(0.5f, maxSens))
+                        mutableFloatStateOf(control.sensitivity.coerceIn(0.4f, maxSens))
                     }
                     var sensDragging by remember(control.id) { mutableStateOf(false) }
                     LaunchedEffect(control.sensitivity, sensDragging, maxSens) {
-                        if (!sensDragging) sensDraft = control.sensitivity.coerceIn(0.5f, maxSens)
+                        if (!sensDragging) sensDraft = control.sensitivity.coerceIn(0.4f, maxSens)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            if (isTouchpadLike) "Swipe Deadzone" else "Analog Deadzone",
+                            if (isTouchpadLike) "Micro-Jitter Deadzone" else "Analog Deadzone",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text("${(deadzoneDraft * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
                     }
                     SmoothSlider(
-                        value = control.deadzone.coerceIn(0.02f, 0.40f),
+                        value = control.deadzone.coerceIn(0.0f, 0.40f),
                         onValueChange = { v ->
                             deadzoneDragging = true
                             deadzoneDraft = v
@@ -1997,7 +2196,7 @@ fun ControlInspectorSheetContent(
                             deadzoneDraft = v
                             onChange(control.copy(deadzone = v))
                         },
-                        valueRange = 0.02f..0.40f,
+                        valueRange = 0.0f..0.40f,
                         accentColor = TacticalCyan
                     )
                     Row(
@@ -2005,13 +2204,13 @@ fun ControlInspectorSheetContent(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            if (isTouchpadLike) "Touchpad Turn Sensitivity" else "Sensitivity Curve",
+                            if (isTouchpadLike) "Camera Turn Sensitivity (X)" else "Sensitivity Curve",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text("%.2fx".format(sensDraft), style = MaterialTheme.typography.labelMedium)
                     }
                     SmoothSlider(
-                        value = control.sensitivity.coerceIn(0.5f, maxSens),
+                        value = control.sensitivity.coerceIn(0.4f, maxSens),
                         onValueChange = { v ->
                             sensDragging = true
                             sensDraft = v
@@ -2021,10 +2220,39 @@ fun ControlInspectorSheetContent(
                             sensDraft = v
                             onChange(control.copy(sensitivity = v))
                         },
-                        valueRange = 0.5f..maxSens,
+                        valueRange = 0.4f..maxSens,
                         accentColor = GeForceLime
                     )
                     if (isTouchpadLike) {
+                        var yScaleDraft by remember(control.id) {
+                            mutableFloatStateOf(control.touchpadYSensitivityScale.coerceIn(0.30f, 1.50f))
+                        }
+                        var yScaleDragging by remember(control.id) { mutableStateOf(false) }
+                        LaunchedEffect(control.touchpadYSensitivityScale, yScaleDragging) {
+                            if (!yScaleDragging) yScaleDraft = control.touchpadYSensitivityScale.coerceIn(0.30f, 1.50f)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Vertical Look Ratio (Y)", style = MaterialTheme.typography.titleSmall)
+                            Text("${(yScaleDraft * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, color = TurboAmber)
+                        }
+                        SmoothSlider(
+                            value = control.touchpadYSensitivityScale.coerceIn(0.30f, 1.50f),
+                            onValueChange = { v ->
+                                yScaleDragging = true
+                                yScaleDraft = v
+                            },
+                            onValueChangeFinished = { v ->
+                                yScaleDragging = false
+                                yScaleDraft = v
+                                onChange(control.copy(touchpadYSensitivityScale = v))
+                            },
+                            valueRange = 0.30f..1.50f,
+                            accentColor = TurboAmber
+                        )
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

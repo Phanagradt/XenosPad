@@ -11,13 +11,16 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -101,6 +104,7 @@ import com.example.ui.theme.TurboAmber
 import com.example.util.ButtonImageCodec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -187,6 +191,7 @@ fun ButtonThemeCreatorScreen(
     var shareThemeCode by remember { mutableStateOf<String?>(null) }
     var showImportThemeDialog by remember { mutableStateOf(false) }
     var importThemeError by remember { mutableStateOf<String?>(null) }
+    var previewPressed by remember { mutableStateOf(false) }
 
     val allCustomizableBindings = remember {
         CommandCatalog.controllerCommands + CommandCatalog.mouseCommands + CommandCatalog.keyboardCommands
@@ -471,65 +476,20 @@ fun ButtonThemeCreatorScreen(
             }
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (restoredFromAutoDraft) {
-                Surface(
-                    color = GeForceLime.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, GeForceLime.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Restored your auto-saved draft theme.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = GeForceLime,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            onClick = {
-                                restoredFromAutoDraft = false
-                                autoSavedIndicator = false
-                                hasDirtyEdits = false
-                                themeId = "theme_${UUID.randomUUID().toString().take(10)}"
-                                name = ""
-                                gameTag = "Dead by Daylight"
-                                category = "Horror"
-                                description = ""
-                                defaultStyle = ButtonStyleOverride()
-                                buttonStyles = emptyMap()
-                                onClearAutoSavedDraft()
-                            }
-                        ) {
-                            Text("Start Fresh", fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-            // 1. Live Preview Stage
+        val settingsScrollState = rememberScrollState()
+
+        val pinnedPreviewStage: @Composable (Modifier) -> Unit = { stageModifier ->
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF0A0F18)),
-                modifier = Modifier
-                    .fillMaxWidth()
+                modifier = stageModifier
                     .border(1.dp, primary.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .testTag("theme_creator_pinned_preview")
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(166.dp),
+                        .fillMaxSize()
+                        .clickable { previewPressed = !previewPressed },
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -553,9 +513,9 @@ fun ButtonThemeCreatorScreen(
                         vibrationMode = VibrationMode.NONE,
                         isEditMode = true,
                         isSelected = false,
-                        isPressed = false,
+                        isPressed = previewPressed,
                         isToggled = false,
-                        onSelect = {},
+                        onSelect = { previewPressed = !previewPressed },
                         onDragDelta = { _, _ -> }
                     )
 
@@ -568,9 +528,9 @@ fun ButtonThemeCreatorScreen(
                     ) {
                         Text(
                             text = if (selectedBindingId == null) {
-                                "PREVIEW • DEFAULT STYLE"
+                                "LIVE PREVIEW • DEFAULT"
                             } else {
-                                "PREVIEW • ${previewBinding.codeLabel}"
+                                "LIVE PREVIEW • ${previewBinding.codeLabel}"
                             },
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.sp,
@@ -595,10 +555,82 @@ fun ButtonThemeCreatorScreen(
                             Text("Reset Key", fontSize = 11.sp, color = TurboAmber)
                         }
                     }
+
+                    Surface(
+                        color = if (previewPressed) primary.copy(alpha = 0.24f) else Color(0xCC0D131E),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .border(
+                                width = 1.dp,
+                                color = if (previewPressed) primary.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .clickable { previewPressed = !previewPressed }
+                            .testTag("theme_creator_preview_press_toggle")
+                    ) {
+                        Text(
+                            text = if (previewPressed) "STATE: PRESSED" else "TAP TO TEST PRESS",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (previewPressed) primary else Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
+        }
 
-            // 2. Theme Identity Card
+        val scrollableSettingsContent: @Composable (Modifier) -> Unit = { settingsModifier ->
+            Column(
+                modifier = settingsModifier
+                    .verticalScroll(settingsScrollState)
+                    .testTag("theme_creator_settings_scroll"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (restoredFromAutoDraft) {
+                    Surface(
+                        color = GeForceLime.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, GeForceLime.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Restored your auto-saved draft theme.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = GeForceLime,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    restoredFromAutoDraft = false
+                                    autoSavedIndicator = false
+                                    hasDirtyEdits = false
+                                    themeId = "theme_${UUID.randomUUID().toString().take(10)}"
+                                    name = ""
+                                    gameTag = "Dead by Daylight"
+                                    category = "Horror"
+                                    description = ""
+                                    defaultStyle = ButtonStyleOverride()
+                                    buttonStyles = emptyMap()
+                                    onClearAutoSavedDraft()
+                                }
+                            ) {
+                                Text("Start Fresh", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                // 2. Theme Identity Card
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -1013,7 +1045,7 @@ fun ButtonThemeCreatorScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("Stroke Width", style = MaterialTheme.typography.labelSmall)
-                            Text(String.format("%.1f dp", editingStyle.strokeWidthDp), fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = primary)
+                            Text(String.format(Locale.US, "%.1f dp", editingStyle.strokeWidthDp), fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = primary)
                         }
                         SmoothSlider(
                             value = editingStyle.strokeWidthDp.coerceIn(0.5f, 6.0f),
@@ -1125,6 +1157,69 @@ fun ButtonThemeCreatorScreen(
             }
 
             Spacer(Modifier.height(12.dp))
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            if (maxWidth >= 680.dp) {
+                // Landscape / tablet: pinned Live Preview on the left, scrollable Settings on the right
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(0.40f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        pinnedPreviewStage(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 200.dp, max = 320.dp)
+                                .fillMaxHeight(0.82f)
+                        )
+                    }
+                    scrollableSettingsContent(
+                        Modifier
+                            .weight(0.60f)
+                            .fillMaxHeight()
+                    )
+                }
+            } else {
+                // Portrait: pinned Live Preview at the top, only Settings scroll below
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            pinnedPreviewStage(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(158.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    scrollableSettingsContent(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            }
         }
     }
 

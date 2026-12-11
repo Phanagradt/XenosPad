@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -28,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1722,10 +1724,22 @@ private fun TouchpadSurface(
     var anchorPos by remember(control.id) { mutableStateOf(Offset.Zero) }
     var normX by remember(control.id) { mutableFloatStateOf(0f) }
     var normY by remember(control.id) { mutableFloatStateOf(0f) }
+    var edgeTurnDir by remember(control.id) { mutableIntStateOf(0) } // -1 = left, 0 = none, +1 = right
     var flickJob by remember(control.id) { mutableStateOf<Job?>(null) }
+    var edgeTurnJob by remember(control.id) { mutableStateOf<Job?>(null) }
 
     val latestControl by rememberUpdatedState(control)
-    val stickRadiusPx = with(density) { 46.dp.toPx() }.coerceAtLeast(24f)
+    val defaultStickRadiusPx = with(density) { 48.dp.toPx() }.coerceAtLeast(24f)
+    val minStickRadiusPx = with(density) { 38.dp.toPx() }
+    val maxStickRadiusPx = with(density) { 64.dp.toPx() }
+    var activeStickRadiusPx by remember(control.id) { mutableFloatStateOf(defaultStickRadiusPx) }
+
+    DisposableEffect(control.id) {
+        onDispose {
+            flickJob?.cancel()
+            edgeTurnJob?.cancel()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -1734,77 +1748,159 @@ private fun TouchpadSurface(
                 if (!isEditMode && !isPassThrough && isMouseFlickMode) {
                     Modifier.pointerInput(
                         control.id,
-                        control.touchpadMode,
-                        control.deadzone,
-                        control.sensitivity,
-                        control.invertY,
-                        control.touchpadTapToClickEnabled,
-                        control.touchpadTwoFingerRightClickEnabled
+                        control.touchpadMode
                     ) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val pointerId = down.id
+                            var activePointerId = down.id
                             down.consume()
                             flickJob?.cancel()
+                            edgeTurnJob?.cancel()
                             isCoasting = false
+                            edgeTurnDir = 0
                             isSwiping = true
-                            anchorPos = down.position
-                            fingerPos = Offset(
-                                down.position.x.coerceIn(0f, size.width.toFloat()),
-                                down.position.y.coerceIn(0f, size.height.toFloat())
+                            val zoneW = size.width.toFloat().coerceAtLeast(1f)
+                            val zoneH = size.height.toFloat().coerceAtLeast(1f)
+                            anchorPos = Offset(
+                                down.position.x.coerceIn(0f, zoneW),
+                                down.position.y.coerceIn(0f, zoneH)
                             )
+                            fingerPos = anchorPos
                             InputBridge.beginOverlayTouch()
 
                             val velocityTracker = VelocityTracker().apply {
                                 addPosition(down.uptimeMillis, down.position)
                             }
                             var prevPos = down.position
+                            var prevTimeMs = down.uptimeMillis
+                            var smoothedDx = 0f
+                            var smoothedDy = 0f
                             var totalTravel = 0f
                             var netDx = 0f
                             var netDy = 0f
                             var sawSecondFinger = false
+                            var hasDraggedPastSlop = false
                             val touchSlop = viewConfiguration.touchSlop
+                            val tapSlop = maxOf(touchSlop * 1.45f, 20f)
                             val downTime = down.uptimeMillis
+
+                            // Continuous horizontal edge auto-turn when enabled and thumb rests near zone border
+                            edgeTurnJob = scope.launch {
+                                while (true) {
+                                    delay(16L)
+                                    val cfg = latestControl
+                                    if (!isSwiping || !hasDraggedPastSlop || !cfg.touchpadEdgeTurnEnabled) {
+                                        if (edgeTurnDir != 0) edgeTurnDir = 0
+                                        continue
+                                    }
+                                    val autoDx = com.example.input.TouchpadSwipePlanner.computeEdgeAutoTurnDx(
+                                        fingerX = fingerPos.x,
+                                        zoneWidthPx = zoneW
+                                    )
+                                    if (kotlin.math.abs(autoDx) > 0.1f) {
+                                        edgeTurnDir = if (autoDx < 0f) -1 else 1
+                                        netDx += autoDx
+                                        normX = (autoDx / 14f).coerceIn(-1f, 1f)
+                                        InputBridge.updateTouchpadMouseMove(
+                                            controlId = cfg.id,
+                                            sourceLabel = cfg.label,
+                                            axisPair = cfg.binding.axisPair,
+                                            deltaXPx = autoDx,
+                                            deltaYPx = 0f,
+                                            sensitivity = cfg.sensitivity,
+                                            invertY = cfg.invertY,
+                                            isFlickInertia = false,
+                                            active = true
+                                        )
+                                    } else if (edgeTurnDir != 0) {
+                                        edgeTurnDir = 0
+                                    }
+                                }
+                            }
 
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
-                                    if (event.changes.count { it.pressed } >= 2) {
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2) {
                                         sawSecondFinger = true
                                     }
-                                    val pointer = event.changes.firstOrNull { it.id == pointerId }
+                                    val pointer = event.changes.firstOrNull { it.id == activePointerId }
                                     if (pointer == null || !pointer.pressed) {
+                                        // Seamless multi-touch finger handoff during an active camera swipe
+                                        val handoff = if (hasDraggedPastSlop) {
+                                            event.changes.firstOrNull { it.pressed && it.id != activePointerId }
+                                        } else {
+                                            null
+                                        }
+                                        if (handoff != null) {
+                                            activePointerId = handoff.id
+                                            prevPos = handoff.position
+                                            prevTimeMs = handoff.uptimeMillis
+                                            smoothedDx = 0f
+                                            smoothedDy = 0f
+                                            fingerPos = Offset(
+                                                handoff.position.x.coerceIn(0f, zoneW),
+                                                handoff.position.y.coerceIn(0f, zoneH)
+                                            )
+                                            handoff.consume()
+                                            continue
+                                        }
                                         break
                                     }
                                     pointer.consume()
-                                    val dx = pointer.position.x - prevPos.x
-                                    val dy = pointer.position.y - prevPos.y
+                                    val rawDx = pointer.position.x - prevPos.x
+                                    val rawDy = pointer.position.y - prevPos.y
+                                    val dtMs = (pointer.uptimeMillis - prevTimeMs).coerceAtLeast(1L)
                                     prevPos = pointer.position
+                                    prevTimeMs = pointer.uptimeMillis
                                     fingerPos = Offset(
-                                        pointer.position.x.coerceIn(0f, size.width.toFloat()),
-                                        pointer.position.y.coerceIn(0f, size.height.toFloat())
+                                        pointer.position.x.coerceIn(0f, zoneW),
+                                        pointer.position.y.coerceIn(0f, zoneH)
                                     )
-                                    totalTravel += hypot(dx, dy)
-                                    netDx += dx
-                                    netDy += dy
+                                    totalTravel += hypot(rawDx, rawDy)
+                                    if (totalTravel >= tapSlop) {
+                                        hasDraggedPastSlop = true
+                                    }
                                     velocityTracker.addPosition(pointer.uptimeMillis, pointer.position)
 
-                                    normX = (dx / 16f).coerceIn(-1f, 1f)
-                                    normY = (dy / 16f).coerceIn(-1f, 1f)
-                                    InputBridge.updateTouchpadMouseMove(
-                                        controlId = control.id,
-                                        sourceLabel = control.label,
-                                        axisPair = control.binding.axisPair,
-                                        deltaXPx = dx,
-                                        deltaYPx = dy,
-                                        sensitivity = control.sensitivity,
-                                        invertY = control.invertY,
-                                        isFlickInertia = false,
-                                        active = true
+                                    val cfg = latestControl
+                                    val processed = com.example.input.TouchpadSwipePlanner.processCameraDelta(
+                                        rawDx = rawDx,
+                                        rawDy = rawDy,
+                                        elapsedMs = dtMs,
+                                        deadzone = cfg.deadzone,
+                                        ySensitivityScale = cfg.touchpadYSensitivityScale,
+                                        acceleration = cfg.touchpadAcceleration,
+                                        smoothing = cfg.touchpadSmoothing,
+                                        prevSmoothedX = smoothedDx,
+                                        prevSmoothedY = smoothedDy
                                     )
+                                    smoothedDx = processed.smoothedX
+                                    smoothedDy = processed.smoothedY
+
+                                    if (kotlin.math.abs(processed.dx) > 0.01f || kotlin.math.abs(processed.dy) > 0.01f) {
+                                        netDx += processed.dx
+                                        netDy += processed.dy
+                                        normX = (processed.dx / 16f).coerceIn(-1f, 1f)
+                                        normY = (processed.dy / 16f).coerceIn(-1f, 1f)
+                                        InputBridge.updateTouchpadMouseMove(
+                                            controlId = cfg.id,
+                                            sourceLabel = cfg.label,
+                                            axisPair = cfg.binding.axisPair,
+                                            deltaXPx = processed.dx,
+                                            deltaYPx = processed.dy,
+                                            sensitivity = cfg.sensitivity,
+                                            invertY = cfg.invertY,
+                                            isFlickInertia = false,
+                                            active = true
+                                        )
+                                    }
                                 }
                             } finally {
                                 isSwiping = false
+                                edgeTurnJob?.cancel()
+                                edgeTurnDir = 0
                                 val elapsed = android.os.SystemClock.uptimeMillis() - downTime
                                 val vel = velocityTracker.calculateVelocity()
                                 var vx = vel.x.coerceIn(-9000f, 9000f)
@@ -1813,7 +1909,6 @@ private fun TouchpadSurface(
                                 val inWebPlayer = InputBridge.hasWebInputSink()
                                 val activeCtrl = latestControl
 
-                                val tapSlop = maxOf(touchSlop * 1.45f, 20f)
                                 if (totalTravel < tapSlop && elapsed < 320L) {
                                     normX = 0f
                                     normY = 0f
@@ -1828,10 +1923,11 @@ private fun TouchpadSurface(
                                     }
                                     InputBridge.endTouchpadMouseMove()
                                     InputBridge.endOverlayTouch()
-                                } else if (speed > if (inWebPlayer) 700f else 180f) {
+                                } else if (activeCtrl.touchpadFlickInertiaEnabled && speed > if (inWebPlayer) 700f else 180f) {
+                                    val yScale = activeCtrl.touchpadYSensitivityScale.coerceIn(0.30f, 1.50f)
                                     if (!inWebPlayer) {
-                                        val flickBoostX = netDx + vx * 0.18f
-                                        val flickBoostY = netDy + vy * 0.18f
+                                        val flickBoostX = netDx + vx * 0.16f
+                                        val flickBoostY = netDy + vy * 0.16f * yScale
                                         InputBridge.commitTouchpadFlickSwipe(
                                             sourceLabel = activeCtrl.label,
                                             totalDeltaXPx = flickBoostX,
@@ -1842,12 +1938,12 @@ private fun TouchpadSurface(
                                     }
                                     InputBridge.endOverlayTouch()
                                     isCoasting = true
-                                    val decay = if (inWebPlayer) 0.86f else 0.91f
+                                    val decay = if (inWebPlayer) 0.85f else 0.90f
                                     flickJob = scope.launch {
                                         try {
-                                            while (hypot(vx, vy) > 36f) {
+                                            while (hypot(vx, vy) > 40f) {
                                                 val stepX = vx * 0.016f
-                                                val stepY = vy * 0.016f
+                                                val stepY = vy * 0.016f * yScale
                                                 normX = (stepX / 16f).coerceIn(-1f, 1f)
                                                 normY = (stepY / 16f).coerceIn(-1f, 1f)
                                                 InputBridge.updateTouchpadMouseMove(
@@ -1894,57 +1990,61 @@ private fun TouchpadSurface(
                     // Analog mode: acts as a smooth floating Right Analog Stick with dynamic follow-anchor
                     Modifier.pointerInput(
                         control.id,
-                        control.touchpadMode,
-                        control.deadzone,
-                        control.sensitivity,
-                        control.invertY
+                        control.touchpadMode
                     ) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val pointerId = down.id
+                            var activePointerId = down.id
                             down.consume()
                             isSwiping = true
+                            val zoneW = size.width.toFloat().coerceAtLeast(1f)
+                            val zoneH = size.height.toFloat().coerceAtLeast(1f)
+                            val dynamicRadius = (minOf(zoneW, zoneH) * 0.26f)
+                                .coerceIn(minStickRadiusPx, maxStickRadiusPx)
+                            activeStickRadiusPx = dynamicRadius
                             val clampedAnchor = Offset(
-                                down.position.x.coerceIn(0f, size.width.toFloat()),
-                                down.position.y.coerceIn(0f, size.height.toFloat())
+                                down.position.x.coerceIn(0f, zoneW),
+                                down.position.y.coerceIn(0f, zoneH)
                             )
                             anchorPos = clampedAnchor
                             fingerPos = clampedAnchor
                             InputBridge.beginOverlayTouch()
 
                             fun updateRightStick(pos: Offset) {
+                                val cfg = latestControl
                                 var dx = pos.x - anchorPos.x
                                 var dy = pos.y - anchorPos.y
                                 var dist = hypot(dx, dy)
-                                if (dist > stickRadiusPx) {
+                                if (dist > dynamicRadius) {
                                     // Follow-anchor: slide the virtual origin behind the thumb so
                                     // sweeping wide across the pad never hits a sticky dead-zone wall
-                                    val pull = dist - stickRadiusPx
+                                    val pull = dist - dynamicRadius
                                     anchorPos = Offset(
-                                        (anchorPos.x + (dx / dist) * pull).coerceIn(0f, size.width.toFloat()),
-                                        (anchorPos.y + (dy / dist) * pull).coerceIn(0f, size.height.toFloat())
+                                        (anchorPos.x + (dx / dist) * pull).coerceIn(0f, zoneW),
+                                        (anchorPos.y + (dy / dist) * pull).coerceIn(0f, zoneH)
                                     )
                                     dx = pos.x - anchorPos.x
                                     dy = pos.y - anchorPos.y
                                     dist = hypot(dx, dy)
                                 }
-                                val clamped = dist.coerceAtMost(stickRadiusPx)
+                                val clamped = dist.coerceAtMost(dynamicRadius)
                                 val angle = kotlin.math.atan2(dy, dx)
-                                val nx = if (stickRadiusPx > 0f) (clamped * cos(angle)) / stickRadiusPx else 0f
-                                val ny = if (stickRadiusPx > 0f) (clamped * sin(angle)) / stickRadiusPx else 0f
+                                val nx = if (dynamicRadius > 0f) (clamped * cos(angle)) / dynamicRadius else 0f
+                                val ny = if (dynamicRadius > 0f) (clamped * sin(angle)) / dynamicRadius else 0f
+                                val scaledY = (ny * cfg.touchpadYSensitivityScale.coerceIn(0.30f, 1.50f)).coerceIn(-1f, 1f)
                                 normX = nx
-                                normY = ny
+                                normY = scaledY
                                 fingerPos = Offset(
-                                    anchorPos.x + nx * stickRadiusPx,
-                                    anchorPos.y + ny * stickRadiusPx
+                                    anchorPos.x + nx * dynamicRadius,
+                                    anchorPos.y + ny * dynamicRadius
                                 )
                                 InputBridge.updateAnalogStick(
                                     axisPair = AxisPair.RIGHT_STICK,
-                                    sourceLabel = control.label,
+                                    sourceLabel = cfg.label,
                                     rawX = nx,
-                                    rawY = if (control.invertY) -ny else ny,
-                                    deadzone = control.deadzone,
-                                    sensitivity = control.sensitivity,
+                                    rawY = if (cfg.invertY) -scaledY else scaledY,
+                                    deadzone = cfg.deadzone,
+                                    sensitivity = cfg.sensitivity,
                                     active = true
                                 )
                             }
@@ -1953,24 +2053,36 @@ private fun TouchpadSurface(
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
-                                    val pointer = event.changes.firstOrNull { it.id == pointerId }
+                                    val pointer = event.changes.firstOrNull { it.id == activePointerId }
                                     if (pointer == null || !pointer.pressed) {
+                                        val handoff = event.changes.firstOrNull { it.pressed && it.id != activePointerId }
+                                        if (handoff != null) {
+                                            activePointerId = handoff.id
+                                            anchorPos = Offset(
+                                                handoff.position.x.coerceIn(0f, zoneW),
+                                                handoff.position.y.coerceIn(0f, zoneH)
+                                            )
+                                            fingerPos = anchorPos
+                                            handoff.consume()
+                                            continue
+                                        }
                                         break
                                     }
                                     pointer.consume()
                                     updateRightStick(pointer.position)
                                 }
                             } finally {
+                                val cfg = latestControl
                                 isSwiping = false
                                 normX = 0f
                                 normY = 0f
                                 InputBridge.updateAnalogStick(
                                     axisPair = AxisPair.RIGHT_STICK,
-                                    sourceLabel = control.label,
+                                    sourceLabel = cfg.label,
                                     rawX = 0f,
                                     rawY = 0f,
-                                    deadzone = control.deadzone,
-                                    sensitivity = control.sensitivity,
+                                    deadzone = cfg.deadzone,
+                                    sensitivity = cfg.sensitivity,
                                     active = false
                                 )
                                 InputBridge.endOverlayTouch()
@@ -1990,8 +2102,8 @@ private fun TouchpadSurface(
                 val strokePx = if (activeGlow || isSelected) 2.2.dp.toPx() else 1.2.dp.toPx()
                 val bgAlpha = when {
                     isPassThrough && !isEditMode -> 0.14f
-                    activeGlow -> 0.42f
-                    else -> 0.28f
+                    activeGlow -> 0.40f
+                    else -> 0.26f
                 }
 
                 drawRoundRect(
@@ -2001,46 +2113,72 @@ private fun TouchpadSurface(
                     cornerRadius = corner
                 )
                 drawRoundRect(
-                    color = accentColor.copy(alpha = if (activeGlow || isSelected) 0.78f else 0.42f),
+                    color = accentColor.copy(alpha = if (activeGlow || isSelected) 0.78f else 0.40f),
                     topLeft = Offset(strokePx, strokePx),
                     size = Size(size.width - strokePx * 2, size.height - strokePx * 2),
                     cornerRadius = corner,
                     style = Stroke(width = strokePx)
                 )
 
-                // Subtle trackpad crosshair
+                // Viewfinder corner brackets for crisp camera-zone identity
+                val inset = 8.dp.toPx()
+                val bracketLen = minOf(16.dp.toPx(), minOf(size.width, size.height) * 0.18f)
+                val bracketColor = accentColor.copy(alpha = if (activeGlow || isSelected) 0.90f else 0.45f)
+                val bracketStroke = 2.dp.toPx()
+                // Top-left
+                drawLine(bracketColor, Offset(inset, inset + bracketLen), Offset(inset, inset), bracketStroke)
+                drawLine(bracketColor, Offset(inset, inset), Offset(inset + bracketLen, inset), bracketStroke)
+                // Top-right
+                drawLine(bracketColor, Offset(size.width - inset - bracketLen, inset), Offset(size.width - inset, inset), bracketStroke)
+                drawLine(bracketColor, Offset(size.width - inset, inset), Offset(size.width - inset, inset + bracketLen), bracketStroke)
+                // Bottom-left
+                drawLine(bracketColor, Offset(inset, size.height - inset - bracketLen), Offset(inset, size.height - inset), bracketStroke)
+                drawLine(bracketColor, Offset(inset, size.height - inset), Offset(inset + bracketLen, size.height - inset), bracketStroke)
+                // Bottom-right
+                drawLine(bracketColor, Offset(size.width - inset - bracketLen, size.height - inset), Offset(size.width - inset, size.height - inset), bracketStroke)
+                drawLine(bracketColor, Offset(size.width - inset, size.height - inset - bracketLen), Offset(size.width - inset, size.height - inset), bracketStroke)
+
+                // Edge Auto-Turn active side glow indicator
+                if (edgeTurnDir != 0 && !isEditMode) {
+                    val glowWidth = (size.width * 0.14f).coerceAtLeast(18.dp.toPx())
+                    val leftX = if (edgeTurnDir < 0) strokePx else (size.width - glowWidth - strokePx)
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.24f),
+                        topLeft = Offset(leftX, strokePx),
+                        size = Size(glowWidth, size.height - strokePx * 2),
+                        cornerRadius = corner
+                    )
+                }
+
+                // Subtle center camera crosshair
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                drawLine(
-                    color = accentColor.copy(alpha = 0.15f),
-                    start = Offset(cx - 16.dp.toPx(), cy),
-                    end = Offset(cx + 16.dp.toPx(), cy),
-                    strokeWidth = 1.dp.toPx()
-                )
-                drawLine(
-                    color = accentColor.copy(alpha = 0.15f),
-                    start = Offset(cx, cy - 16.dp.toPx()),
-                    end = Offset(cx, cy + 16.dp.toPx()),
-                    strokeWidth = 1.dp.toPx()
-                )
+                val crossArm = 14.dp.toPx()
+                val crossGap = 4.dp.toPx()
+                val crossColor = accentColor.copy(alpha = if (activeGlow) 0.28f else 0.16f)
+                drawLine(crossColor, Offset(cx - crossArm, cy), Offset(cx - crossGap, cy), 1.2.dp.toPx())
+                drawLine(crossColor, Offset(cx + crossGap, cy), Offset(cx + crossArm, cy), 1.2.dp.toPx())
+                drawLine(crossColor, Offset(cx, cy - crossArm), Offset(cx, cy - crossGap), 1.2.dp.toPx())
+                drawLine(crossColor, Offset(cx, cy + crossGap), Offset(cx, cy + crossArm), 1.2.dp.toPx())
 
-                if (isSwiping && !isPassThrough) {
+                if ((isSwiping || isCoasting) && !isPassThrough) {
                     if (!isMouseFlickMode) {
+                        val stickR = activeStickRadiusPx
                         // Floating Right Analog Stick ring + deadzone + puck
                         drawCircle(
                             color = Color(0xFF0C121B).copy(alpha = 0.46f),
-                            radius = stickRadiusPx,
+                            radius = stickR,
                             center = anchorPos
                         )
                         drawCircle(
                             color = accentColor.copy(alpha = 0.65f),
-                            radius = stickRadiusPx,
+                            radius = stickR,
                             center = anchorPos,
                             style = Stroke(width = 1.6.dp.toPx())
                         )
                         drawCircle(
                             color = accentColor.copy(alpha = 0.24f),
-                            radius = stickRadiusPx * control.deadzone.coerceIn(0.05f, 0.45f),
+                            radius = stickR * control.deadzone.coerceIn(0.05f, 0.45f),
                             center = anchorPos,
                             style = Stroke(width = 1.dp.toPx())
                         )
@@ -2067,18 +2205,54 @@ private fun TouchpadSurface(
                             style = Stroke(width = 2.dp.toPx())
                         )
                     } else {
+                        // Velocity-reactive mouse camera reticle & motion trail
+                        val trailOffset = Offset(
+                            (fingerPos.x - normX * 24.dp.toPx()).coerceIn(0f, size.width),
+                            (fingerPos.y - normY * 24.dp.toPx()).coerceIn(0f, size.height)
+                        )
+                        if (hypot(normX, normY) > 0.08f) {
+                            drawLine(
+                                color = accentColor.copy(alpha = 0.55f),
+                                start = trailOffset,
+                                end = fingerPos,
+                                strokeWidth = 2.5.dp.toPx()
+                            )
+                        }
                         drawCircle(
-                            color = accentColor.copy(alpha = 0.26f),
-                            radius = 22.dp.toPx(),
+                            color = accentColor.copy(alpha = if (isCoasting) 0.16f else 0.24f),
+                            radius = 20.dp.toPx(),
                             center = fingerPos
                         )
                         drawCircle(
-                            color = accentColor,
-                            radius = 11.dp.toPx(),
+                            color = accentColor.copy(alpha = if (isCoasting) 0.55f else 0.95f),
+                            radius = 10.dp.toPx(),
                             center = fingerPos,
                             style = Stroke(width = 2.dp.toPx())
                         )
                     }
+                }
+            }
+
+            if (isEditMode && !isPassThrough) {
+                Surface(
+                    color = Color(0xCC0A1019),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = if (isMouseFlickMode) {
+                            "CAM • MOUSE ${String.format(java.util.Locale.US, "%.1f", control.sensitivity)}x"
+                        } else {
+                            "CAM • ANALOG ${String.format(java.util.Locale.US, "%.1f", control.sensitivity)}x"
+                        },
+                        color = accentColor,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
             }
 
@@ -2095,18 +2269,18 @@ private fun TouchpadSurface(
                 )
             }
         } else if (isEditMode) {
-            // Invisible Touchpad in Edit Mode ONLY: clean dashed camera zone outline, 100% invisible during live play
+            // Invisible Touchpad in Edit Mode ONLY: crisp camera viewfinder frame, 100% invisible during live play
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val corner = CornerRadius(18.dp.toPx(), 18.dp.toPx())
-                val strokePx = if (isSelected) 2.dp.toPx() else 1.4.dp.toPx()
+                val strokePx = if (isSelected) 2.2.dp.toPx() else 1.4.dp.toPx()
                 drawRoundRect(
-                    color = accentColor.copy(alpha = if (isSelected) 0.14f else 0.07f),
+                    color = accentColor.copy(alpha = if (isSelected) 0.14f else 0.06f),
                     topLeft = Offset(strokePx, strokePx),
                     size = Size(size.width - strokePx * 2, size.height - strokePx * 2),
                     cornerRadius = corner
                 )
                 drawRoundRect(
-                    color = accentColor.copy(alpha = if (isSelected) 0.85f else 0.50f),
+                    color = accentColor.copy(alpha = if (isSelected) 0.88f else 0.48f),
                     topLeft = Offset(strokePx, strokePx),
                     size = Size(size.width - strokePx * 2, size.height - strokePx * 2),
                     cornerRadius = corner,
@@ -2115,20 +2289,44 @@ private fun TouchpadSurface(
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
                     )
                 )
+                // Corner viewfinder brackets
+                val inset = 9.dp.toPx()
+                val bracketLen = minOf(18.dp.toPx(), minOf(size.width, size.height) * 0.16f)
+                val bracketColor = accentColor.copy(alpha = if (isSelected) 0.95f else 0.55f)
+                val bracketStroke = 2.dp.toPx()
+                drawLine(bracketColor, Offset(inset, inset + bracketLen), Offset(inset, inset), bracketStroke)
+                drawLine(bracketColor, Offset(inset, inset), Offset(inset + bracketLen, inset), bracketStroke)
+                drawLine(bracketColor, Offset(size.width - inset - bracketLen, inset), Offset(size.width - inset, inset), bracketStroke)
+                drawLine(bracketColor, Offset(size.width - inset, inset), Offset(size.width - inset, inset + bracketLen), bracketStroke)
+                drawLine(bracketColor, Offset(inset, size.height - inset - bracketLen), Offset(inset, size.height - inset), bracketStroke)
+                drawLine(bracketColor, Offset(inset, size.height - inset), Offset(inset + bracketLen, size.height - inset), bracketStroke)
+                drawLine(bracketColor, Offset(size.width - inset - bracketLen, size.height - inset), Offset(size.width - inset, size.height - inset), bracketStroke)
+                drawLine(bracketColor, Offset(size.width - inset, size.height - inset - bracketLen), Offset(size.width - inset, size.height - inset), bracketStroke)
+
                 // Subtle center crosshair for camera area placement
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                drawLine(
-                    color = accentColor.copy(alpha = 0.32f),
-                    start = Offset(cx - 14.dp.toPx(), cy),
-                    end = Offset(cx + 14.dp.toPx(), cy),
-                    strokeWidth = 1.2.dp.toPx()
-                )
-                drawLine(
-                    color = accentColor.copy(alpha = 0.32f),
-                    start = Offset(cx, cy - 14.dp.toPx()),
-                    end = Offset(cx, cy + 14.dp.toPx()),
-                    strokeWidth = 1.2.dp.toPx()
+                val crossArm = 16.dp.toPx()
+                val crossGap = 4.dp.toPx()
+                drawLine(accentColor.copy(alpha = 0.36f), Offset(cx - crossArm, cy), Offset(cx - crossGap, cy), 1.4.dp.toPx())
+                drawLine(accentColor.copy(alpha = 0.36f), Offset(cx + crossGap, cy), Offset(cx + crossArm, cy), 1.4.dp.toPx())
+                drawLine(accentColor.copy(alpha = 0.36f), Offset(cx, cy - crossArm), Offset(cx, cy - crossGap), 1.4.dp.toPx())
+                drawLine(accentColor.copy(alpha = 0.36f), Offset(cx, cy + crossGap), Offset(cx, cy + crossArm), 1.4.dp.toPx())
+            }
+            Surface(
+                color = Color(0xCC0A1019),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "CAM AREA • ${if (isMouseFlickMode) "MOUSE" else "ANALOG"} ${String.format(java.util.Locale.US, "%.1f", control.sensitivity)}x",
+                    color = accentColor,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
         }

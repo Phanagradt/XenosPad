@@ -2984,6 +2984,126 @@ class ExampleUnitTest {
         )
         assertFalse("authorAvatarBase64" in withHugeAvatar)
     }
+
+    @Test
+    fun `touch screen cam area delta processor suppresses micro-jitter scales Y accelerates fast flicks and computes edge auto-turn`() {
+        // 1. Micro-jitter below deadzone threshold is cleanly suppressed
+        val jitter = com.example.input.TouchpadSwipePlanner.processCameraDelta(
+            rawDx = 0.25f,
+            rawDy = 0.20f,
+            elapsedMs = 16L,
+            deadzone = 0.15f, // threshold = 0.525px
+            ySensitivityScale = 1.0f,
+            acceleration = 0.25f,
+            smoothing = 0.0f,
+            prevSmoothedX = 0f,
+            prevSmoothedY = 0f
+        )
+        assertEquals(0f, jitter.dx, 0.0001f)
+        assertEquals(0f, jitter.dy, 0.0001f)
+
+        // 2. Independent vertical Y ratio reduces vertical pitch relative to horizontal yaw
+        val scaledY = com.example.input.TouchpadSwipePlanner.processCameraDelta(
+            rawDx = 10f,
+            rawDy = 10f,
+            elapsedMs = 16L,
+            deadzone = 0f,
+            ySensitivityScale = 0.5f,
+            acceleration = 0f,
+            smoothing = 0f,
+            prevSmoothedX = 0f,
+            prevSmoothedY = 0f
+        )
+        assertEquals(10f, scaledY.dx, 0.05f)
+        assertEquals(5f, scaledY.dy, 0.05f)
+
+        // 3. Fast flick gets stronger multiplier per input pixel than slow aim drag
+        val slowAim = com.example.input.TouchpadSwipePlanner.processCameraDelta(
+            rawDx = 2f,
+            rawDy = 0f,
+            elapsedMs = 16L,
+            deadzone = 0f,
+            ySensitivityScale = 1.0f,
+            acceleration = 0.8f,
+            smoothing = 0f,
+            prevSmoothedX = 0f,
+            prevSmoothedY = 0f
+        )
+        val fastFlick = com.example.input.TouchpadSwipePlanner.processCameraDelta(
+            rawDx = 45f,
+            rawDy = 0f,
+            elapsedMs = 16L,
+            deadzone = 0f,
+            ySensitivityScale = 1.0f,
+            acceleration = 0.8f,
+            smoothing = 0f,
+            prevSmoothedX = 0f,
+            prevSmoothedY = 0f
+        )
+        assertTrue(
+            "Fast flick per-pixel gain should exceed slow aim gain",
+            (fastFlick.dx / 45f) > (slowAim.dx / 2f) * 1.4f
+        )
+
+        // 4. EMA smoothing blends toward previous delta
+        val smoothed = com.example.input.TouchpadSwipePlanner.processCameraDelta(
+            rawDx = 20f,
+            rawDy = 0f,
+            elapsedMs = 16L,
+            deadzone = 0f,
+            ySensitivityScale = 1.0f,
+            acceleration = 0f,
+            smoothing = 0.5f,
+            prevSmoothedX = 0f,
+            prevSmoothedY = 0f
+        )
+        assertEquals(10f, smoothed.dx, 0.05f)
+        assertEquals(10f, smoothed.smoothedX, 0.05f)
+
+        // 5. Edge auto-turn returns negative on left edge, zero in center, positive on right edge
+        val leftTurn = com.example.input.TouchpadSwipePlanner.computeEdgeAutoTurnDx(fingerX = 5f, zoneWidthPx = 400f)
+        val centerTurn = com.example.input.TouchpadSwipePlanner.computeEdgeAutoTurnDx(fingerX = 200f, zoneWidthPx = 400f)
+        val rightTurn = com.example.input.TouchpadSwipePlanner.computeEdgeAutoTurnDx(fingerX = 395f, zoneWidthPx = 400f)
+        assertTrue("Left edge should turn left (negative)", leftTurn < -1f)
+        assertEquals("Center safe zone should not auto-turn", 0f, centerTurn, 0.0001f)
+        assertTrue("Right edge should turn right (positive)", rightTurn > 1f)
+    }
+
+    @Test
+    fun `cloud layout sync preserves touch screen cam area tuning fields`() {
+        val camControl = LayoutStudioHelper.createControlFromBinding(
+            CommandCatalog.findById("pad_rstick")
+        ).copy(
+            id = "cam_zone_sync",
+            controlType = ControlType.INVISIBLE_TOUCHPAD,
+            label = "CAM",
+            sensitivity = 6.8f,
+            touchpadYSensitivityScale = 0.65f,
+            touchpadAcceleration = 0.45f,
+            touchpadSmoothing = 0.22f,
+            touchpadFlickInertiaEnabled = false,
+            touchpadEdgeTurnEnabled = true
+        )
+        val profile = ControllerProfile(
+            id = "prof_cam_sync",
+            name = "Pro Cam Sync",
+            gameTitle = "FPS Arena",
+            genre = GameGenre.FPS,
+            controls = listOf(camControl)
+        )
+
+        val payload = CloudLayoutSyncRepository.toCreatePayload("uid_cam", profile)
+        val restored = CloudLayoutSyncRepository.fromFirestoreDocumentMap("prof_cam_sync", payload)
+        assertNotNull(restored)
+        val restoredCam = restored!!.controls.first()
+        assertEquals(6.8f, restoredCam.sensitivity, 0.01f)
+        assertEquals(0.65f, restoredCam.touchpadYSensitivityScale, 0.01f)
+        assertEquals(0.45f, restoredCam.touchpadAcceleration, 0.01f)
+        assertEquals(0.22f, restoredCam.touchpadSmoothing, 0.01f)
+        assertFalse(restoredCam.touchpadFlickInertiaEnabled)
+        assertTrue(restoredCam.touchpadEdgeTurnEnabled)
+    }
 }
+
 
 
