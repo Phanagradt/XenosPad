@@ -397,6 +397,11 @@ fun LayoutEditorScreen(
         val lockedLayerIds = remember(resolvedLayers) {
             resolvedLayers.filter { it.isLocked }.map { it.id }.toSet()
         }
+        LaunchedEffect(profile.id, profile.layers, editorState.isPlayTestMode) {
+            if (editorState.isPlayTestMode) {
+                InputBridge.initProfileLayers(profile, forceReset = true)
+            }
+        }
         val renderedControls = remember(
             profile,
             editorState.isPlayTestMode,
@@ -404,8 +409,12 @@ fun LayoutEditorScreen(
             liveVisibleLayerIds
         ) {
             if (editorState.isPlayTestMode) {
+                val effectiveVisibleLayers = InputBridge.resolveLiveVisibleLayerIds(
+                    profile = profile,
+                    liveVisibleLayerIds = liveVisibleLayerIds
+                )
                 profile.sortedControlsForRendering(
-                    visibleLayerIds = liveVisibleLayerIds,
+                    visibleLayerIds = effectiveVisibleLayers,
                     isEditMode = false
                 )
             } else {

@@ -327,11 +327,22 @@ data class ControllerProfile(
         )
     }
 
-    fun defaultVisibleLayerIds(): Set<String> =
-        resolvedLayers()
-            .filter { it.defaultVisible }
+    fun defaultVisibleLayerIds(): Set<String> {
+        val resolved = resolvedLayers()
+        val bgVisible = resolved
+            .filter { it.isBackgroundTouchpadLayer && it.defaultVisible }
             .map { it.id }
-            .toSet()
+        val normalLayers = resolved.filterNot { it.isBackgroundTouchpadLayer }
+        val normalVisible = normalLayers
+            .filter { it.defaultVisible && !it.editorHidden }
+            .map { it.id }
+            .ifEmpty {
+                // If every Start:ON layer was temporarily hidden in Studio (e.g. while editing
+                // a Start:OFF layer), fall back to the Start:ON layers so gameplay never starts blank.
+                normalLayers.filter { it.defaultVisible }.map { it.id }
+            }
+        return (bgVisible + normalVisible).toSet()
+    }
 
     fun sortedControlsForRendering(
         visibleLayerIds: Set<String>? = null,

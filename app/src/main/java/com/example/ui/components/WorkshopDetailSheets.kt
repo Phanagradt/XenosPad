@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,12 +30,15 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +49,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,8 +66,9 @@ import com.example.cloud.WorkshopLayoutItem
 import com.example.model.AppFeatureSection
 import com.example.model.AppThemeWorkshopItem
 import com.example.model.BindingDomain
+import com.example.model.ControlType
+import com.example.model.LAYER_ID_BG_TOUCHPAD
 import com.example.ui.screens.CommunityAvatar
-import com.example.ui.screens.ProfileMiniMapCanvas
 import com.example.ui.screens.StatBadge
 import com.example.ui.theme.GeForceLime
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -85,6 +94,7 @@ fun WorkshopLayoutDetailSheet(
     onToggleLike: () -> Unit,
     onDelete: () -> Unit,
     onOpenAuthorProfile: (String) -> Unit,
+    onTest: (() -> Unit)? = null,
     onUpdate: (() -> Unit)? = null
 ) {
     val palette = rememberPlatformFeaturePalette(AppFeatureSection.PROFILES)
@@ -95,7 +105,27 @@ fun WorkshopLayoutDetailSheet(
     val keyCount = item.profile.controls.count { it.binding.domain == BindingDomain.KEYBOARD }
     val comboCount = item.profile.controls.count { it.binding.domain == BindingDomain.COMBO }
     val extraCount = item.profile.controls.count { it.binding.domain == BindingDomain.EXTRA }
-    val layerCount = item.profile.layers.size.coerceAtLeast(1)
+    val resolvedNonBgLayers = remember(item.profile) {
+        item.profile.resolvedLayers().filterNot { it.isBackgroundTouchpadLayer }
+    }
+    val hasInvisibleTouchpad = remember(item.profile) {
+        item.profile.controls.any { it.controlType == ControlType.INVISIBLE_TOUCHPAD }
+    }
+    val layerCount = resolvedNonBgLayers.size.coerceAtLeast(1)
+    // null = Start View (defaultVisibleLayerIds), "ALL" = all layers, else single layerId
+    var selectedPreviewLayerMode by remember(item.id) { mutableStateOf<String?>(null) }
+    var showFullscreenPreview by remember(item.id) { mutableStateOf(false) }
+
+    val previewVisibleLayers: Set<String>? = remember(item.profile, selectedPreviewLayerMode) {
+        when (selectedPreviewLayerMode) {
+            null -> item.profile.defaultVisibleLayerIds()
+            "ALL" -> null
+            else -> setOfNotNull(
+                selectedPreviewLayerMode,
+                if (hasInvisibleTouchpad) LAYER_ID_BG_TOUCHPAD else null
+            )
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -166,17 +196,20 @@ fun WorkshopLayoutDetailSheet(
                 onOpenAuthorProfile = onOpenAuthorProfile
             )
 
-            // Expanded Layout Preview Canvas
+            // Full-Fidelity Actual Layout Preview Stage (tappable to expand fullscreen)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(176.dp)
+                    .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF0A0F18))
                     .border(1.2.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .clickable { showFullscreenPreview = true }
+                    .testTag("workshop_layout_full_preview_box")
             ) {
-                ProfileMiniMapCanvas(
+                FullLayoutPreviewCanvas(
                     profile = item.profile,
+                    visibleLayerIds = previewVisibleLayers,
                     modifier = Modifier.fillMaxSize()
                 )
                 Surface(
@@ -198,6 +231,101 @@ fun WorkshopLayoutDetailSheet(
                             fontSize = 10.sp,
                             color = Color.White,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onTest != null) {
+                        Surface(
+                            color = Color(0xDD0A141E),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .border(1.dp, TacticalCyan.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                .clickable(onClick = onTest)
+                                .testTag("workshop_layout_preview_test_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Test layout live",
+                                    tint = TacticalCyan,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "TEST LIVE",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 9.sp,
+                                    color = TacticalCyan,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        color = Color(0xCC0A0F18),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .clickable { showFullscreenPreview = true }
+                            .testTag("workshop_layout_expand_preview_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fullscreen,
+                                contentDescription = "Expand fullscreen preview",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "EXPAND",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 9.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Layer inspection chips when the layout has multiple layers
+            if (resolvedNonBgLayers.size > 1) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item(key = "detail_layer_start") {
+                        FilterChip(
+                            selected = selectedPreviewLayerMode == null,
+                            onClick = { selectedPreviewLayerMode = null },
+                            label = { Text("Start View", fontSize = 11.sp) }
+                        )
+                    }
+                    item(key = "detail_layer_all") {
+                        FilterChip(
+                            selected = selectedPreviewLayerMode == "ALL",
+                            onClick = { selectedPreviewLayerMode = "ALL" },
+                            label = { Text("All Layers", fontSize = 11.sp) }
+                        )
+                    }
+                    items(resolvedNonBgLayers, key = { it.id }) { layer ->
+                        FilterChip(
+                            selected = selectedPreviewLayerMode == layer.id,
+                            onClick = { selectedPreviewLayerMode = layer.id },
+                            label = { Text(layer.name, fontSize = 11.sp) }
                         )
                     }
                 }
@@ -228,6 +356,30 @@ fun WorkshopLayoutDetailSheet(
             }
 
             // Primary actions
+            if (onTest != null) {
+                OutlinedButton(
+                    onClick = onTest,
+                    shape = palette.pillShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("layout_detail_test_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = TacticalCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Test Layout Before Download",
+                        color = TacticalCyan,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -288,6 +440,21 @@ fun WorkshopLayoutDetailSheet(
                 }
             }
         }
+    }
+
+    if (showFullscreenPreview) {
+        FullscreenWorkshopLayoutPreviewDialog(
+            title = item.name,
+            subtitle = "${item.gameTitle} • by ${item.authorName}",
+            profile = item.profile,
+            onLaunchLiveTest = onTest?.let { testAction ->
+                {
+                    showFullscreenPreview = false
+                    testAction()
+                }
+            },
+            onDismiss = { showFullscreenPreview = false }
+        )
     }
 }
 

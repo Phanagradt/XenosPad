@@ -170,6 +170,7 @@ object InputBridge {
     val isHoveringCancelZone: StateFlow<Boolean> = _isHoveringCancelZone.asStateFlow()
 
     private var activeLayerProfileId: String? = null
+    private var activeLayerDefaultsSignature: Set<String> = emptySet()
     private val _visibleLayerIds = MutableStateFlow<Set<String>>(emptySet())
     val visibleLayerIds: StateFlow<Set<String>> = _visibleLayerIds.asStateFlow()
 
@@ -651,9 +652,15 @@ object InputBridge {
 
     fun initProfileLayers(profile: ControllerProfile, forceReset: Boolean = false) {
         val resolvedIds = profile.resolvedLayers().map { it.id }.toSet()
-        if (forceReset || activeLayerProfileId != profile.id || _visibleLayerIds.value.isEmpty()) {
+        val defaultVisible = profile.defaultVisibleLayerIds()
+        if (forceReset ||
+            activeLayerProfileId != profile.id ||
+            activeLayerDefaultsSignature != defaultVisible ||
+            _visibleLayerIds.value.isEmpty()
+        ) {
             activeLayerProfileId = profile.id
-            _visibleLayerIds.value = profile.defaultVisibleLayerIds()
+            activeLayerDefaultsSignature = defaultVisible
+            _visibleLayerIds.value = defaultVisible
         } else {
             // Keep existing live visibility while ensuring bg touchpad layer stays available
             // and pruning removed layer IDs.
@@ -662,10 +669,31 @@ object InputBridge {
                 current += LAYER_ID_BG_TOUCHPAD
             }
             if (current.isEmpty()) {
-                _visibleLayerIds.value = profile.defaultVisibleLayerIds()
+                _visibleLayerIds.value = defaultVisible
             } else {
                 _visibleLayerIds.value = current
             }
+        }
+    }
+
+    /**
+     * Returns the live visible layer set if InputBridge is already synced to [profile]'s
+     * current layer defaults; otherwise immediately returns [ControllerProfile.defaultVisibleLayerIds]
+     * so Frame 0 on launch never displays stale or invisible layers before LaunchedEffect runs.
+     */
+    fun resolveLiveVisibleLayerIds(
+        profile: ControllerProfile,
+        liveVisibleLayerIds: Set<String>
+    ): Set<String> {
+        val defaultVisible = profile.defaultVisibleLayerIds()
+        return if (
+            activeLayerProfileId == profile.id &&
+            activeLayerDefaultsSignature == defaultVisible &&
+            liveVisibleLayerIds.isNotEmpty()
+        ) {
+            liveVisibleLayerIds
+        } else {
+            defaultVisible
         }
     }
 

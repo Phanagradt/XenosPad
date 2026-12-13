@@ -3103,7 +3103,118 @@ class ExampleUnitTest {
         assertFalse(restoredCam.touchpadFlickInertiaEnabled)
         assertTrue(restoredCam.touchpadEdgeTurnEnabled)
     }
+
+    @Test
+    fun `launch in web play and test mode never displays invisible or hidden layers alongside active layer`() {
+        val activeLayer = com.example.model.LayoutLayer(
+            id = com.example.model.LAYER_ID_MAIN,
+            name = "Layer 1",
+            zOrder = 0,
+            defaultVisible = true,
+            editorHidden = false
+        )
+        // Layer 2 was made invisible via eye icon (editorHidden = true) even if defaultVisible was left true
+        val invisibleLayerByEye = com.example.model.LayoutLayer(
+            id = "layer_invisible_eye",
+            name = "Layer 2",
+            zOrder = 1,
+            defaultVisible = true,
+            editorHidden = true
+        )
+        // Layer 3 was set Start: OFF (defaultVisible = false)
+        val hiddenLayerByStartOff = com.example.model.LayoutLayer(
+            id = "layer_start_off",
+            name = "Layer 3",
+            zOrder = 2,
+            defaultVisible = false,
+            editorHidden = false
+        )
+        val btn1 = LayoutStudioHelper.createControlFromBinding(
+            CommandCatalog.findById("pad_a"),
+            targetLayerId = activeLayer.id
+        )
+        val btn2 = LayoutStudioHelper.createControlFromBinding(
+            CommandCatalog.findById("pad_b"),
+            targetLayerId = invisibleLayerByEye.id
+        )
+        val btn3 = LayoutStudioHelper.createControlFromBinding(
+            CommandCatalog.findById("pad_x"),
+            targetLayerId = hiddenLayerByStartOff.id
+        )
+
+        // Step 1: Simulate an earlier session where Layer 1 and Layer 2 were BOTH visible on the same profile ID
+        val oldProfile = ControllerProfile(
+            id = "prof_same_id",
+            name = "Multi-Layer HUD",
+            gameTitle = "Arena",
+            genre = GameGenre.FPS,
+            controls = listOf(btn1, btn2, btn3),
+            layers = listOf(
+                activeLayer,
+                invisibleLayerByEye.copy(editorHidden = false),
+                hiddenLayerByStartOff.copy(defaultVisible = true)
+            )
+        )
+        InputBridge.initProfileLayers(oldProfile, forceReset = true)
+        assertTrue(invisibleLayerByEye.id in InputBridge.visibleLayerIds.value)
+        assertTrue(hiddenLayerByStartOff.id in InputBridge.visibleLayerIds.value)
+
+        // Step 2: User hides Layer 2 (eye icon) and sets Layer 3 Start: OFF on the SAME profile ID
+        val updatedProfile = oldProfile.copy(
+            layers = listOf(activeLayer, invisibleLayerByEye, hiddenLayerByStartOff)
+        )
+
+        // Frame 0 before LaunchedEffect runs must ALREADY exclude both invisible layers
+        val frame0Layers = InputBridge.resolveLiveVisibleLayerIds(
+            profile = updatedProfile,
+            liveVisibleLayerIds = InputBridge.visibleLayerIds.value
+        )
+        assertEquals(setOf(activeLayer.id), frame0Layers)
+
+        // Calling initProfileLayers (even with default forceReset=false) must detect changed defaults and reset
+        InputBridge.initProfileLayers(updatedProfile)
+        assertEquals(setOf(activeLayer.id), InputBridge.visibleLayerIds.value)
+
+        val renderedOnLaunch = updatedProfile.sortedControlsForRendering(
+            visibleLayerIds = InputBridge.visibleLayerIds.value,
+            isEditMode = false
+        )
+        assertTrue(renderedOnLaunch.any { it.id == btn1.id })
+        assertFalse("Eye-hidden invisible layer must not show on launch", renderedOnLaunch.any { it.id == btn2.id })
+        assertFalse("Start:OFF layer must not show on launch", renderedOnLaunch.any { it.id == btn3.id })
+
+        // Step 3: Layer Switch still works cleanly during live play to toggle an initially invisible layer ON
+        InputBridge.toggleLayer(
+            targetLayerId = invisibleLayerByEye.id,
+            fallbackLayerId = activeLayer.id,
+            profile = updatedProfile
+        )
+        val afterSwitch = InputBridge.resolveLiveVisibleLayerIds(
+            profile = updatedProfile,
+            liveVisibleLayerIds = InputBridge.visibleLayerIds.value
+        )
+        assertTrue(invisibleLayerByEye.id in afterSwitch)
+        assertFalse(activeLayer.id in afterSwitch)
+
+        // Step 4: Relaunching with forceReset=true restores ONLY the active layer
+        InputBridge.initProfileLayers(updatedProfile, forceReset = true)
+        assertEquals(setOf(activeLayer.id), InputBridge.visibleLayerIds.value)
+
+        // Step 5: Fallback safety — if Layer 1 (Start:ON) was temporarily eye-hidden while editing a Start:OFF layer,
+        // gameplay falls back to Start:ON Layer 1 rather than starting with zero layers
+        val editingSecondaryProfile = updatedProfile.copy(
+            controls = listOf(btn1, btn3),
+            layers = listOf(
+                activeLayer.copy(editorHidden = true),
+                hiddenLayerByStartOff.copy(editorHidden = false)
+            )
+        )
+        assertEquals(setOf(activeLayer.id), editingSecondaryProfile.defaultVisibleLayerIds())
+
+        InputBridge.releaseAll()
+    }
 }
+
 
 
 

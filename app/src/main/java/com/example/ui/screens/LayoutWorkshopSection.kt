@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storefront
@@ -69,9 +71,12 @@ import com.example.model.BindingDomain
 import com.example.model.ControllerProfile
 import com.example.model.GameGenre
 import com.example.ui.components.ConfirmDeleteDialog
+import com.example.ui.components.FullLayoutPreviewCanvas
 import com.example.ui.components.PlatformFeatureCard
 import com.example.ui.components.WorkshopLayoutDetailSheet
+import com.example.ui.components.WorkshopLayoutTestDialog
 import com.example.ui.components.rememberPlatformFeaturePalette
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MacroCoral
 import com.example.ui.theme.MacroViolet
 import com.example.ui.theme.TacticalCyan
@@ -99,6 +104,7 @@ internal fun LayoutWorkshopTabContent(
     var searchQuery by remember { mutableStateOf("") }
     var selectedGenre by remember { mutableStateOf<GameGenre?>(null) }
     var inspectingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
+    var testingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
     var deletingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
     var updatingLayout by remember { mutableStateOf<WorkshopLayoutItem?>(null) }
 
@@ -307,6 +313,7 @@ internal fun LayoutWorkshopTabContent(
                         isLiked = item.id in likedIds,
                         isOwner = item.ownerId == cloudUser.uid,
                         onViewDetails = { inspectingLayout = item },
+                        onTest = { testingLayout = item },
                         onOpenAuthorProfile = {
                             if (item.ownerId.isNotBlank()) onOpenAuthorProfile(item.ownerId)
                         },
@@ -327,6 +334,10 @@ internal fun LayoutWorkshopTabContent(
             isLiked = liveItem.id in likedIds,
             isOwner = liveItem.ownerId == cloudUser.uid,
             onDismiss = { inspectingLayout = null },
+            onTest = {
+                inspectingLayout = null
+                testingLayout = liveItem
+            },
             onDownload = {
                 onDownloadLayout(liveItem)
                 inspectingLayout = null
@@ -340,6 +351,18 @@ internal fun LayoutWorkshopTabContent(
             onUpdate = {
                 inspectingLayout = null
                 updatingLayout = liveItem
+            }
+        )
+    }
+
+    testingLayout?.let { selected ->
+        val liveItem = workshopLayouts.firstOrNull { it.id == selected.id } ?: selected
+        WorkshopLayoutTestDialog(
+            item = liveItem,
+            onDismiss = { testingLayout = null },
+            onDownloadAndActivate = {
+                onDownloadLayout(liveItem)
+                testingLayout = null
             }
         )
     }
@@ -366,6 +389,7 @@ internal fun LayoutWorkshopTabContent(
             onConfirm = {
                 onDeleteLayout(target.id)
                 if (inspectingLayout?.id == target.id) inspectingLayout = null
+                if (testingLayout?.id == target.id) testingLayout = null
                 if (updatingLayout?.id == target.id) updatingLayout = null
                 deletingLayout = null
             },
@@ -380,6 +404,7 @@ private fun WorkshopLayoutCard(
     isLiked: Boolean,
     isOwner: Boolean,
     onViewDetails: () -> Unit,
+    onTest: () -> Unit,
     onOpenAuthorProfile: () -> Unit,
     onDownload: () -> Unit,
     onToggleLike: () -> Unit,
@@ -474,99 +499,132 @@ private fun WorkshopLayoutCard(
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Full-width actual layout preview (renders real buttons, sticks, icons, shapes, and active layers)
+        val nonBgLayerCount = item.profile.resolvedLayers().count { !it.isBackgroundTouchpadLayer }.coerceAtLeast(1)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 8.8f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF0A0F18))
+                .border(1.dp, palette.cardBorder, RoundedCornerShape(12.dp))
         ) {
-            Box(
+            FullLayoutPreviewCanvas(
+                profile = item.profile,
+                modifier = Modifier.fillMaxSize()
+            )
+            Surface(
+                color = Color(0xCC0A0F18),
+                shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
-                    .width(116.dp)
-                    .height(66.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF0A0F18))
-                    .border(1.dp, palette.cardBorder, RoundedCornerShape(10.dp))
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
             ) {
-                ProfileMiniMapCanvas(
-                    profile = item.profile,
-                    modifier = Modifier.fillMaxSize()
+                Text(
+                    text = if (nonBgLayerCount > 1) {
+                        "${nonBgLayerCount}L • ${item.profile.controls.size} CTRL"
+                    } else {
+                        "${item.profile.controls.size} CTRL"
+                    },
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TacticalCyan,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                 )
             }
+        }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (gamepadCount > 0) item { StatBadge("$gamepadCount PAD", palette.accent) }
+                if (mouseCount > 0) item { StatBadge("$mouseCount MSE", TurboAmber) }
+                if (keyCount > 0) item { StatBadge("$keyCount KEY", TacticalCyan) }
+                if (comboCount > 0) item { StatBadge("$comboCount MACRO", MacroViolet) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (gamepadCount > 0) item { StatBadge("$gamepadCount PAD", palette.accent) }
-                    if (mouseCount > 0) item { StatBadge("$mouseCount MSE", TurboAmber) }
-                    if (keyCount > 0) item { StatBadge("$keyCount KEY", TacticalCyan) }
-                    if (comboCount > 0) item { StatBadge("$comboCount MACRO", MacroViolet) }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                OutlinedButton(
+                    onClick = onTest,
+                    shape = palette.pillShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .testTag("test_workshop_layout_${item.id}")
                 ) {
-                    OutlinedButton(
-                        onClick = onViewDetails,
-                        shape = palette.pillShape,
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .height(44.dp)
-                            .testTag("view_workshop_layout_${item.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Visibility,
-                            contentDescription = "View details",
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("View", fontSize = 12.sp, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onToggleLike,
-                        shape = palette.pillShape,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                        modifier = Modifier
-                            .height(44.dp)
-                            .testTag("like_workshop_layout_${item.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "Like layout",
-                            tint = if (isLiked) MacroCoral else palette.textSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = "${item.likesCount}",
-                            color = palette.textPrimary,
-                            fontSize = 11.sp
-                        )
-                    }
-                    Button(
-                        onClick = onDownload,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent
-                        ),
-                        shape = palette.pillShape,
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .testTag("download_workshop_layout_${item.id}")
-                    ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "${item.downloadsCount}",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = "Test layout before downloading",
+                        tint = TacticalCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text("Test", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TacticalCyan, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onViewDetails,
+                    shape = palette.pillShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .testTag("view_workshop_layout_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Visibility,
+                        contentDescription = "View details",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text("View", fontSize = 12.sp, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onToggleLike,
+                    shape = palette.pillShape,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .testTag("like_workshop_layout_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = "Like layout",
+                        tint = if (isLiked) MacroCoral else palette.textSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "${item.likesCount}",
+                        color = palette.textPrimary,
+                        fontSize = 11.sp
+                    )
+                }
+                Button(
+                    onClick = onDownload,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent,
+                        contentColor = palette.onAccent
+                    ),
+                    shape = palette.pillShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("download_workshop_layout_${item.id}")
+                ) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "${item.downloadsCount}",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -683,12 +741,12 @@ internal fun UpdateWorkshopLayoutDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(82.dp)
+                        .height(132.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF0A0F18))
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                 ) {
-                    ProfileMiniMapCanvas(profile = effectiveSourceProfile, modifier = Modifier.fillMaxSize())
+                    FullLayoutPreviewCanvas(profile = effectiveSourceProfile, modifier = Modifier.fillMaxSize())
                 }
 
                 if (effectiveSourceProfile.controls.size > LayoutWorkshopRepository.MAX_WORKSHOP_CONTROLS) {
@@ -832,12 +890,12 @@ internal fun UploadLayoutToWorkshopDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(82.dp)
+                            .height(132.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF0A0F18))
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                     ) {
-                        ProfileMiniMapCanvas(profile = chosen, modifier = Modifier.fillMaxSize())
+                        FullLayoutPreviewCanvas(profile = chosen, modifier = Modifier.fillMaxSize())
                     }
                 }
 

@@ -2893,7 +2893,7 @@ class OverlayControllerService : Service() {
     private fun renderControlWindows(profile: ControllerProfile, settings: OverlaySettings) {
         val (screenW, screenH) = realScreenSize()
         val density = resources.displayMetrics.density
-        InputBridge.initProfileLayers(profile)
+        InputBridge.initProfileLayers(profile, forceReset = true)
 
         val initialVisibleLayers = InputBridge.visibleLayerIds.value
         val initialAimActive = InputBridge.isAimHoldActive.value

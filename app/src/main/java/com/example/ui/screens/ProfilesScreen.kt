@@ -2,12 +2,14 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderCopy
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
@@ -61,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.cloud.CloudUserInfo
 import com.example.cloud.WorkshopLayoutItem
 import com.example.model.BindingDomain
@@ -72,12 +76,15 @@ import com.example.ui.CloudSaveUiState
 import com.example.ui.ShareCodeUiState
 import com.example.ui.components.CloudSaveCompactBanner
 import com.example.ui.components.ConfirmDeleteDialog
+import com.example.ui.components.FullLayoutPreviewCanvas
+import com.example.ui.components.FullscreenWorkshopLayoutPreviewDialog
 import com.example.ui.components.PlatformFeatureCard
 import com.example.ui.components.PlatformFeatureHeader
 import com.example.ui.components.PlatformSegmentedTabs
 import com.example.ui.components.ShareCodeExportDialog
 import com.example.ui.components.ShareCodeImportDialog
 import com.example.ui.components.rememberPlatformFeaturePalette
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MacroViolet
 import com.example.ui.theme.TacticalCyan
 import com.example.ui.theme.TurboAmber
@@ -552,68 +559,125 @@ private fun ProfileCard(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        var showFullscreenPreview by remember(profile.id) { mutableStateOf(false) }
+        val nonBgLayerCount = profile.resolvedLayers().count { !it.isBackgroundTouchpadLayer }.coerceAtLeast(1)
+
+        // Full-width actual layout preview (tappable to expand fullscreen)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 8.8f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF0A0F18))
+                .border(1.dp, palette.cardBorder, RoundedCornerShape(12.dp))
+                .clickable { showFullscreenPreview = true }
+                .testTag("profile_layout_preview_${profile.id}")
         ) {
-            Box(
+            FullLayoutPreviewCanvas(
+                profile = profile,
+                modifier = Modifier.fillMaxSize()
+            )
+            Surface(
+                color = Color(0xCC0A0F18),
+                shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
-                    .width(120.dp)
-                    .height(68.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF0A0F18))
-                    .border(1.dp, palette.cardBorder, RoundedCornerShape(10.dp))
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
             ) {
-                ProfileMiniMapCanvas(
-                    profile = profile,
-                    modifier = Modifier.fillMaxSize()
+                Text(
+                    text = if (nonBgLayerCount > 1) {
+                        "${nonBgLayerCount}L • ${profile.controls.size} CTRL"
+                    } else {
+                        "${profile.controls.size} CTRL"
+                    },
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TacticalCyan,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                 )
             }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Surface(
+                color = Color(0xCC0A0F18),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .clickable { showFullscreenPreview = true }
             ) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (gamepadCount > 0) item { StatBadge("$gamepadCount PAD", palette.accent) }
-                    if (mouseCount > 0) item { StatBadge("$mouseCount MSE", TurboAmber) }
-                    if (keyCount > 0) item { StatBadge("$keyCount KEY", TacticalCyan) }
-                    if (comboCount > 0) item { StatBadge("$comboCount MACRO", MacroViolet) }
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Fullscreen,
+                        contentDescription = "Expand layout preview",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "PREVIEW",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!isActive) {
-                        OutlinedButton(
-                            onClick = onSetActive,
-                            shape = palette.pillShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("activate_profile_${profile.id}")
-                        ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.profilesArm)
-                        }
-                    }
-                    Button(
-                        onClick = onEdit,
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (gamepadCount > 0) item { StatBadge("$gamepadCount PAD", palette.accent) }
+                if (mouseCount > 0) item { StatBadge("$mouseCount MSE", TurboAmber) }
+                if (keyCount > 0) item { StatBadge("$keyCount KEY", TacticalCyan) }
+                if (comboCount > 0) item { StatBadge("$comboCount MACRO", MacroViolet) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!isActive) {
+                    OutlinedButton(
+                        onClick = onSetActive,
                         shape = palette.pillShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent.copy(alpha = 0.2f),
-                            contentColor = palette.accent
-                        ),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("edit_profile_${profile.id}")
+                            .testTag("activate_profile_${profile.id}")
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(strings.commonEdit, fontWeight = FontWeight.Bold)
+                        Text(strings.profilesArm)
                     }
                 }
+                Button(
+                    onClick = onEdit,
+                    shape = palette.pillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accent.copy(alpha = 0.2f),
+                        contentColor = palette.accent
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("edit_profile_${profile.id}")
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.commonEdit, fontWeight = FontWeight.Bold)
+                }
             }
+        }
+
+        if (showFullscreenPreview) {
+            FullscreenWorkshopLayoutPreviewDialog(
+                title = profile.name,
+                subtitle = "${profile.gameTitle} • ${profile.genre.displayName}",
+                profile = profile,
+                onDismiss = { showFullscreenPreview = false }
+            )
         }
     }
 }

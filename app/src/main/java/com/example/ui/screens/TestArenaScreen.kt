@@ -138,7 +138,7 @@ fun TestArenaScreen(
     val visibleLayerIds by InputBridge.visibleLayerIds.collectAsState()
 
     LaunchedEffect(activeProfile?.id, activeProfile?.layers) {
-        activeProfile?.let { InputBridge.initProfileLayers(it) }
+        activeProfile?.let { InputBridge.initProfileLayers(it, forceReset = true) }
     }
 
     BoxWithConstraints(
@@ -368,7 +368,10 @@ fun TestArenaScreen(
             }
 
             // Render active virtual controls live in layer Z-order
-            activeProfile?.sortedControlsForRendering(visibleLayerIds = visibleLayerIds)?.forEach { control ->
+            val effectiveVisibleLayers = activeProfile?.let {
+                InputBridge.resolveLiveVisibleLayerIds(it, visibleLayerIds)
+            }
+            activeProfile?.sortedControlsForRendering(visibleLayerIds = effectiveVisibleLayers)?.forEach { control ->
                 PositionedVirtualControl(
                     control = control,
                     containerWidthPx = widthPx,

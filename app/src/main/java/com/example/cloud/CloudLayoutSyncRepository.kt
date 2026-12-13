@@ -812,7 +812,7 @@ class CloudLayoutSyncRepository(
                             id = referencedId,
                             name = "Layer ${mapById.size}",
                             zOrder = mapById.size,
-                            defaultVisible = true,
+                            defaultVisible = (referencedId == com.example.model.LAYER_ID_MAIN),
                             isLocked = false
                         )
                     }

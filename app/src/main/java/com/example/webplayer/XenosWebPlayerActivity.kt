@@ -1655,7 +1655,7 @@ private fun WebPlayerScreenContent(
 
     LaunchedEffect(activeProfile?.id, activeProfile?.layers, isLiveEditMode) {
         if (!isLiveEditMode) {
-            activeProfile?.let { InputBridge.initProfileLayers(it) }
+            activeProfile?.let { InputBridge.initProfileLayers(it, forceReset = true) }
         }
     }
 
@@ -1931,8 +1931,12 @@ private fun WebPlayerScreenContent(
                     isEditMode = true
                 )
             } else {
+                val effectiveVisibleLayers = InputBridge.resolveLiveVisibleLayerIds(
+                    profile = displayedProfile,
+                    liveVisibleLayerIds = visibleLayerIds
+                )
                 displayedProfile.sortedControlsForRendering(
-                    visibleLayerIds = visibleLayerIds,
+                    visibleLayerIds = effectiveVisibleLayers,
                     isEditMode = false
                 )
             }
@@ -2696,12 +2700,13 @@ private fun WebPlayerScreenContent(
                     },
                     onAddLayer = { name ->
                         val resolved = activeLiveDraft.resolvedLayers()
-                        val nextZ = (resolved.maxOfOrNull { it.zOrder } ?: 0) + 1
+                        val nonBgLayers = resolved.filterNot { it.isBackgroundTouchpadLayer }
+                        val nextZ = (nonBgLayers.maxOfOrNull { it.zOrder } ?: 0) + 1
                         val newLayer = LayoutLayer(
                             id = "layer_${java.util.UUID.randomUUID().toString().take(8)}",
-                            name = name.trim().ifBlank { "Layer ${resolved.size + 1}" },
+                            name = name.trim().ifBlank { "Layer ${nonBgLayers.size + 1}" },
                             zOrder = nextZ,
-                            defaultVisible = true,
+                            defaultVisible = nonBgLayers.isEmpty(),
                             isLocked = false
                         )
                         mutateLiveDraft { current ->

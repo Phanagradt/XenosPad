@@ -1568,12 +1568,13 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         val newLayerId = "layer_${UUID.randomUUID().toString().take(8)}"
         mutateEditorProfile { current ->
             val resolved = current.resolvedLayers()
-            val maxZ = resolved.filter { !it.isBackgroundTouchpadLayer }.maxOfOrNull { it.zOrder } ?: 0
+            val nonBgLayers = resolved.filter { !it.isBackgroundTouchpadLayer }
+            val maxZ = nonBgLayers.maxOfOrNull { it.zOrder } ?: 0
             val nextLayer = LayoutLayer(
                 id = newLayerId,
-                name = name.trim().ifBlank { "Layer ${resolved.count { !it.isBackgroundTouchpadLayer } + 1}" },
+                name = name.trim().ifBlank { "Layer ${nonBgLayers.size + 1}" },
                 zOrder = maxZ + 1,
-                defaultVisible = true,
+                defaultVisible = nonBgLayers.isEmpty(),
                 isLocked = false,
                 isBackgroundTouchpadLayer = false
             )

@@ -243,9 +243,12 @@ fun LayoutLayersSheetContent(
                                 }
                                 Text(
                                     text = "$controlCount control${if (controlCount == 1) "" else "s"}" +
-                                        if (layer.isBackgroundTouchpadLayer) " • Always behind all buttons"
-                                        else if (layer.defaultVisible) " • Visible at game start"
-                                        else " • Hidden until Layer Switch pressed",
+                                        when {
+                                            layer.isBackgroundTouchpadLayer -> " • Always behind all buttons"
+                                            isHiddenInEditor -> " • Hidden (invisible at start)"
+                                            layer.defaultVisible -> " • Visible at game start"
+                                            else -> " • Hidden until Layer Switch pressed"
+                                        },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

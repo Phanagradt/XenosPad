@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -88,6 +89,7 @@ import com.example.model.WebStreamQualityConfig
 import com.example.capture.CaptureBridge
 import com.example.ui.SystemReadiness
 import com.example.ui.components.BetterGfnCockpitCard
+import com.example.ui.components.FullLayoutPreviewCanvas
 import com.example.ui.components.PinnedGamesHubCard
 import com.example.ui.components.PlatformHeroDashboardCard
 import com.example.model.AppFeatureSection
@@ -1021,24 +1023,14 @@ private fun ActiveLayoutSchematicCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(150.dp)
+                    .aspectRatio(16f / 8.8f)
                     .clip(RoundedCornerShape(14.dp))
                     .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
                     .clickable(onClick = onOpenEditor)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_game_arena_bg),
-                    contentDescription = strings.cockpitActiveTopology,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x990B0E14))
-                )
-                ProfileMiniMapCanvas(
+                FullLayoutPreviewCanvas(
                     profile = profile,
+                    showBackdropImage = true,
                     modifier = Modifier.fillMaxSize()
                 )
                 Surface(
@@ -1115,30 +1107,10 @@ fun ProfileMiniMapCanvas(
     profile: ControllerProfile,
     modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = modifier) {
-        profile.controls.forEach { control ->
-            val cx = control.xPercent * size.width
-            val cy = control.yPercent * size.height
-            val color = Color(control.accent.hex)
-            val r = when (control.controlType) {
-                ControlType.TOUCHPAD, ControlType.INVISIBLE_TOUCHPAD -> 18.dp.toPx()
-                ControlType.ANALOG_STICK, ControlType.DPAD_CLUSTER, ControlType.WASD_CLUSTER -> 14.dp.toPx()
-                ControlType.SHOULDER_PADDLE, ControlType.RADIAL_WHEEL, ControlType.SCREEN_MIRROR -> 10.dp.toPx()
-                ControlType.BUTTON, ControlType.CANCEL_AIM, ControlType.LAYER_TOGGLE -> 7.5.dp.toPx()
-            }
-            drawCircle(
-                color = color.copy(alpha = 0.25f),
-                radius = r,
-                center = Offset(cx, cy)
-            )
-            drawCircle(
-                color = color,
-                radius = r,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.4.dp.toPx())
-            )
-        }
-    }
+    FullLayoutPreviewCanvas(
+        profile = profile,
+        modifier = modifier
+    )
 }
 
 @Composable
