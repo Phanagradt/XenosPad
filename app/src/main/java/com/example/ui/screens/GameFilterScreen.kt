@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Download
@@ -80,21 +81,32 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.filter.FreestyleGlTextureView
+import com.example.filter.GameFilterBridge
+import com.example.filter.GpuPerfStats
 import com.example.model.ColorMatrixBuilder
 import com.example.model.CrosshairPreset
 import com.example.model.CrosshairSettings
+import com.example.model.FilterEngineMode
 import com.example.model.GameFilterState
 import com.example.model.GameFilterStyle
 import com.example.model.LocalNexusStrings
+import com.example.model.ReshadeState
 import com.example.ui.components.CrosshairOverlayCanvas
 import com.example.ui.components.CrosshairPanelContent
 import com.example.ui.components.GeForceFilterPanelContent
 import com.example.ui.components.PlatformFeatureHeader
 import com.example.ui.components.PlatformSegmentedTabs
+import com.example.ui.components.ReshadeLiveFpsHud
+import com.example.ui.components.ReshadeOverlayPanel
 import com.example.ui.components.StickerOverlayCanvas
+import com.example.ui.components.LocalTutorialRegistry
+import com.example.ui.components.TutorialEvent
+import com.example.ui.components.TutorialTargetIds
 import com.example.ui.components.rememberPlatformFeaturePalette
+import com.example.ui.components.tutorialTarget
 import com.example.ui.theme.GeForceLime
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MacroCoral
@@ -115,6 +127,10 @@ fun GameFilterScreen(
     onPreviewStyle: (GameFilterStyle) -> Unit,
     onUpdateStyle: (GameFilterStyle) -> Unit,
     onResetSlot: () -> Unit,
+    onSelectEngineMode: (FilterEngineMode) -> Unit = {},
+    onPreviewReshade: (ReshadeState) -> Unit = {},
+    onUpdateReshade: (ReshadeState) -> Unit = {},
+    onReloadReshade: () -> Unit = {},
     onToggleGpuShader: () -> Unit,
     onPickStickerImage: (Uri) -> Unit,
     onUpdateCrosshair: (CrosshairSettings) -> Unit,
@@ -122,10 +138,14 @@ fun GameFilterScreen(
     onResetCrosshair: () -> Unit,
     onPickCrosshairImage: (Uri) -> Unit,
     onToggleOverlay: () -> Unit,
+    onOpenFilterWorkshop: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val strings = LocalNexusStrings.current
+    val gpuStats by GameFilterBridge.gpuPerfStats.collectAsStateWithLifecycle()
+    val reshadeLogs by GameFilterBridge.reshadeLogs.collectAsStateWithLifecycle()
+    val reshadeReloadNonce by GameFilterBridge.reshadeReloadNonce.collectAsStateWithLifecycle()
     var selectedSection by remember(initialSection) { mutableIntStateOf(initialSection.coerceIn(0, 1)) }
     LaunchedEffect(initialSection) {
         selectedSection = initialSection.coerceIn(0, 1)
@@ -243,11 +263,69 @@ fun GameFilterScreen(
             }
 
             if (selectedSection == 0) {
+                // Shader Engine Selector: GeForce Freestyle vs ReShade FX
+                item {
+                    ShaderEngineModeSelector(
+                        engineMode = filterState.engineMode,
+                        onSelectMode = onSelectEngineMode
+                    )
+                }
+
+                // Quick-launch banner for the Community Filter / ReShade Preset Workshop
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, TacticalCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoFixHigh,
+                                contentDescription = null,
+                                tint = TacticalCyan,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Filter & ReShade Workshop",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Browse community presets with screenshots or upload yours",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onOpenFilterWorkshop,
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .tutorialTarget(TutorialTargetIds.FILTER_OPEN_WORKSHOP)
+                                    .testTag("filters_open_workshop_button")
+                            ) {
+                                Text("Workshop", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 // Real OpenGL ES 2.0 Live GPU Shader Preview + Interactive Splitscreen Handle
                 item {
                     LiveGpuShaderPreviewCard(
                         bitmap = previewBitmap,
-                        activeStyle = activeStyle,
+                        filterState = filterState,
+                        gpuStats = gpuStats,
+                        reloadNonce = reshadeReloadNonce,
                         compareOriginal = compareOriginal,
                         isGpuShaderActive = isGpuShaderActive,
                         onToggleCompare = { compareOriginal = !compareOriginal },
@@ -267,60 +345,78 @@ fun GameFilterScreen(
                     )
                 }
 
-                // Visual Filter Share QR & Import Code Bar
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                val target = activeStyle ?: filterState.styleForSlot(1)
-                                shareFilterCode = com.example.util.PresetShareCodec.encodeFilterPreset(target)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .testTag("filter_share_qr_button")
+                if (filterState.isReshadeMode) {
+                    // Authentic Desktop ReShade ImGui-Style FX Panel
+                    item {
+                        ReshadeOverlayPanel(
+                            reshade = filterState.reshade,
+                            gpuStats = gpuStats,
+                            logs = reshadeLogs,
+                            onPreviewReshade = onPreviewReshade,
+                            onUpdateReshade = onUpdateReshade,
+                            onReloadShaders = onReloadReshade,
+                            onClearLogs = { GameFilterBridge.clearReshadeLogs() },
+                            isGpuShaderActive = isGpuShaderActive,
+                            onToggleGpuShader = onToggleGpuShader,
+                            compactMode = false
+                        )
+                    }
+                } else {
+                    // Visual Filter Share QR & Import Code Bar
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share Filter QR", fontSize = 12.sp)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                importFilterError = null
-                                showImportFilterDialog = true
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .testTag("filter_import_code_button")
-                        ) {
-                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Import Filter", fontSize = 12.sp)
+                            OutlinedButton(
+                                onClick = {
+                                    val target = activeStyle ?: filterState.styleForSlot(1)
+                                    shareFilterCode = com.example.util.PresetShareCodec.encodeFilterPreset(target)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("filter_share_qr_button")
+                            ) {
+                                Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Share Filter QR", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    importFilterError = null
+                                    showImportFilterDialog = true
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("filter_import_code_button")
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Import Filter", fontSize = 12.sp)
+                            }
                         }
                     }
-                }
 
-                // Full 18-Module GeForce Experience Freestyle Panel
-                item {
-                    GeForceFilterPanelContent(
-                        filterState = filterState,
-                        onSelectSlot = onSelectSlot,
-                        onUpdateStyle = onUpdateStyle,
-                        onResetSlot = onResetSlot,
-                        onPreviewStyle = onPreviewStyle,
-                        isGpuShaderActive = isGpuShaderActive,
-                        onToggleGpuShader = onToggleGpuShader,
-                        onUploadStickerClick = {
-                            stickerImagePicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        compactMode = false
-                    )
+                    // Full 18-Module GeForce Experience Freestyle Panel
+                    item {
+                        GeForceFilterPanelContent(
+                            filterState = filterState,
+                            onSelectSlot = onSelectSlot,
+                            onUpdateStyle = onUpdateStyle,
+                            onResetSlot = onResetSlot,
+                            onPreviewStyle = onPreviewStyle,
+                            isGpuShaderActive = isGpuShaderActive,
+                            onToggleGpuShader = onToggleGpuShader,
+                            onUploadStickerClick = {
+                                stickerImagePicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            compactMode = false
+                        )
+                    }
                 }
             } else {
                 // Live Crosshair HUD Preview Box
@@ -427,9 +523,65 @@ fun GameFilterScreen(
 }
 
 @Composable
+fun ShaderEngineModeSelector(
+    engineMode: FilterEngineMode,
+    onSelectMode: (FilterEngineMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tutorialRegistry = LocalTutorialRegistry.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0A0E14))
+            .border(1.dp, Color(0xFF283446), RoundedCornerShape(10.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        FilterEngineMode.entries.forEach { mode ->
+            val selected = engineMode == mode
+            val accent = if (mode == FilterEngineMode.RESHADE) Color(0xFF4B82CE) else GeForceLime
+            val modeTag = "filter_engine_mode_${mode.name.lowercase()}"
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (selected) accent else Color.Transparent)
+                    .clickable {
+                        onSelectMode(mode)
+                        tutorialRegistry?.notifyEvent(TutorialEvent.FILTER_ENGINE_SWITCHED)
+                    }
+                    .tutorialTarget(modeTag)
+                    .testTag(modeTag)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = mode.displayName,
+                        color = if (selected && mode == FilterEngineMode.GEFORCE_FREESTYLE) Color(0xFF081200) else if (selected) Color.White else Color(0xFF9EB0C6),
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = if (mode == FilterEngineMode.RESHADE) "Sequential .fx • Perf Mode" else "NVIDIA Freestyle Stack",
+                        color = if (selected && mode == FilterEngineMode.GEFORCE_FREESTYLE) Color(0xFF152900) else if (selected) Color(0xFFDCEBFF) else Color(0xFF6B7B91),
+                        fontSize = 9.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LiveGpuShaderPreviewCard(
     bitmap: Bitmap?,
-    activeStyle: GameFilterStyle?,
+    filterState: GameFilterState,
+    gpuStats: GpuPerfStats,
+    reloadNonce: Int,
     compareOriginal: Boolean,
     isGpuShaderActive: Boolean,
     onToggleCompare: () -> Unit,
@@ -438,12 +590,21 @@ private fun LiveGpuShaderPreviewCard(
     onCommitSplitPosition: (Float) -> Unit
 ) {
     val strings = LocalNexusStrings.current
+    val effectiveState = if (compareOriginal) null else filterState
+    val activeStyle = filterState.activeStyle
     val effectiveStyle = if (compareOriginal) null else activeStyle
+    val isReshade = filterState.isReshadeMode
     var glViewRef by remember { mutableStateOf<FreestyleGlTextureView?>(null) }
+
+    LaunchedEffect(reloadNonce) {
+        if (reloadNonce > 0) {
+            glViewRef?.forceReloadShaders()
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
-            glViewRef?.setFilterStyle(null)
+            glViewRef?.setFilterState(null)
             glViewRef = null
         }
     }
@@ -457,6 +618,7 @@ private fun LiveGpuShaderPreviewCard(
             .border(
                 1.5.dp,
                 when {
+                    isReshade && !compareOriginal && filterState.reshade.hasActiveTechniques -> Color(0xFF4B82CE)
                     isGpuShaderActive && effectiveStyle != null -> MaterialTheme.colorScheme.primary
                     effectiveStyle != null -> TacticalCyan
                     else -> MaterialTheme.colorScheme.outline
@@ -467,24 +629,24 @@ private fun LiveGpuShaderPreviewCard(
         val density = LocalDensity.current
         val widthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
 
-        // Real OpenGL ES 2.0 GLSL Fragment Shader Surface
+        // Real OpenGL ES 2.0 Specialized Dynamic GLSL Fragment Shader Surface (Freestyle + ReShade FX)
         AndroidView(
             factory = { ctx ->
                 FreestyleGlTextureView(ctx, FreestyleGlTextureView.Mode.BITMAP).apply {
                     glViewRef = this
                     setSourceBitmap(bitmap)
-                    setFilterStyle(effectiveStyle)
+                    setFilterState(effectiveState)
                 }
             },
             update = { view ->
                 view.setSourceBitmap(bitmap)
-                view.setFilterStyle(effectiveStyle)
+                view.setFilterState(effectiveState)
             },
             modifier = Modifier.fillMaxSize()
         )
 
-        // Stickers Layer (rendered identically over the shader output)
-        if (effectiveStyle != null && effectiveStyle.stickersEnabled) {
+        // Stickers Layer (Freestyle mode)
+        if (!isReshade && effectiveStyle != null && effectiveStyle.stickersEnabled) {
             StickerOverlayCanvas(
                 style = effectiveStyle,
                 modifier = Modifier.fillMaxSize()
@@ -624,21 +786,51 @@ private fun LiveGpuShaderPreviewCard(
                 Icon(
                     imageVector = Icons.Default.Memory,
                     contentDescription = null,
-                    tint = if (effectiveStyle != null) MaterialTheme.colorScheme.primary else Color(0xFF8C9EB5),
+                    tint = when {
+                        compareOriginal -> Color(0xFF8C9EB5)
+                        isReshade -> Color(0xFF4B82CE)
+                        effectiveStyle != null -> MaterialTheme.colorScheme.primary
+                        else -> Color(0xFF8C9EB5)
+                    },
                     modifier = Modifier.size(12.dp)
                 )
                 Text(
                     text = when {
                         compareOriginal -> "GLSL PREVIEW: ORIGINAL"
+                        isReshade -> {
+                            val passCount = filterState.reshade.activePreset.activeOrderedSpecs().size
+                            val tag = if (filterState.reshade.performanceMode) "PERF" else "FX"
+                            "RESHADE $tag • ${filterState.reshade.activePreset.name} ($passCount)"
+                        }
                         activeStyle != null -> "GLSL S${activeStyle.slot} • ${activeStyle.activeModuleCount()} MODULES"
                         else -> "FILTER: OFF"
                     },
-                    color = if (effectiveStyle != null) MaterialTheme.colorScheme.primary else Color(0xFFB4C3D6),
+                    color = when {
+                        compareOriginal -> Color(0xFFB4C3D6)
+                        isReshade -> Color(0xFF8EC0FF)
+                        effectiveStyle != null -> MaterialTheme.colorScheme.primary
+                        else -> Color(0xFFB4C3D6)
+                    },
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp
                 )
             }
+        }
+
+        // Authentic ReShade OSD HUD (FPS / Frame-Time / Clock / Bypass status)
+        if (isReshade && (filterState.reshade.showFpsHud || filterState.reshade.showFrameTimeHud || filterState.reshade.showClockHud || !filterState.reshade.effectsEnabled)) {
+            ReshadeLiveFpsHud(
+                stats = gpuStats,
+                showFps = filterState.reshade.showFpsHud,
+                showFrameTime = filterState.reshade.showFrameTimeHud,
+                showClock = filterState.reshade.showClockHud,
+                effectsEnabled = filterState.reshade.effectsEnabled,
+                hudCorner = filterState.reshade.hudCorner,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 32.dp)
+            )
         }
 
         // Top-right actions: Pick Photo + Compare
@@ -689,6 +881,7 @@ private fun LiveGpuShaderPreviewCard(
                         RoundedCornerShape(8.dp)
                     )
                     .clickable(onClick = onToggleCompare)
+                    .tutorialTarget(TutorialTargetIds.FILTER_COMPARE)
                     .testTag("filter_compare_button")
             ) {
                 Row(

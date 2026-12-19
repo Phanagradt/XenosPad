@@ -1,6 +1,7 @@
 package com.example.webplayer
 
 import android.view.KeyEvent
+import com.example.filter.ReshadeGlslCompiler
 import com.example.model.BlackWhiteTone
 import com.example.model.ColorMatrixBuilder
 import com.example.model.ColorblindMode
@@ -8,6 +9,7 @@ import com.example.model.GameFilterStyle
 import com.example.model.GfnRegionPreset
 import com.example.model.MoodFilterPreset
 import com.example.model.PhysicalControllerConfig
+import com.example.model.ReshadeState
 import com.example.model.SpecialFxMode
 import com.example.model.WebRtcStreamStats
 import com.example.model.WebStreamQualityConfig
@@ -834,6 +836,266 @@ object BetterGfnScriptEngine {
                     }
                     if (window.__xenosApplyVideoStyle) window.__xenosApplyVideoStyle();
                   }, 4000);
+                }
+              } catch (e) {}
+            })();
+        """.trimIndent()
+    }
+
+    /**
+     * Hardware-accelerated WebGL 1.0 ReShade FX post-processing pipeline for Web Play `<video>` streams.
+     * Executes the exact compiled GLSL fragment shader from [ReshadeGlslCompiler] on the Chromium GPU
+     * synchronized to incoming video frames via `requestVideoFrameCallback`, with LRU program caching,
+     * uniform-only live updates, Performance Mode constant folding, and optional resolution scaling.
+     */
+    fun buildReshadeWebGlScript(
+        reshade: ReshadeState?,
+        stretchToFill: Boolean,
+        enableFilters: Boolean,
+        forceReload: Boolean = false
+    ): String {
+        val active = enableFilters && reshade != null && reshade.hasActiveTechniques
+        if (!active || reshade == null) {
+            return """
+                (function() {
+                  try {
+                    if (window.__xenosReshade && window.__xenosReshade.stop) {
+                      window.__xenosReshade.stop();
+                    }
+                  } catch (e) {}
+                })();
+            """.trimIndent()
+        }
+
+        val spec = ReshadeGlslCompiler.compileReshadeFragmentShader(reshade, externalOes = false)
+        val uniformEntries = ReshadeGlslCompiler.collectReshadeStateUniformValues(reshade).entries
+            .joinToString(",") { (k, v) -> "'${escapeJs(k)}':${String.format(Locale.US, "%.5f", v)}" }
+        val fragEncoded = escapeJs(spec.fragmentSource.replace("\n", "\\n"))
+        val cacheKeyJs = escapeJs(spec.cacheKey)
+        val scaleStr = String.format(Locale.US, "%.2f", reshade.resolutionScale.coerceIn(0.5f, 1.0f))
+
+        return """
+            (function() {
+              try {
+                var cfg = {
+                  key: '$cacheKeyJs',
+                  frag: '$fragEncoded',
+                  uniforms: { $uniformEntries },
+                  perfMode: ${spec.isPerformanceMode},
+                  usesTime: ${spec.usesTime},
+                  scale: $scaleStr,
+                  stretch: $stretchToFill,
+                  forceReload: $forceReload
+                };
+                if (!window.__xenosReshade) {
+                  window.__xenosReshade = {
+                    running: false,
+                    canvas: null,
+                    gl: null,
+                    vs: null,
+                    tex: null,
+                    buf: null,
+                    programs: {},
+                    activeProg: null,
+                    activeKey: '',
+                    startTs: performance.now(),
+                    frames: 0,
+                    fpsWindowTs: performance.now(),
+                    fps: 60,
+                    frameMs: 16.6,
+                    compileMs: 0,
+                    renderer: 'WebGL 1.0',
+                    lastReportTs: 0,
+                    rafId: 0,
+                    vfcVideo: null,
+                    vfcId: 0,
+                    stop: function() {
+                      this.running = false;
+                      if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = 0; }
+                      if (this.vfcVideo && this.vfcId && this.vfcVideo.cancelVideoFrameCallback) {
+                        try { this.vfcVideo.cancelVideoFrameCallback(this.vfcId); } catch (e) {}
+                      }
+                      this.vfcVideo = null; this.vfcId = 0;
+                      if (this.canvas && this.canvas.parentNode) {
+                        this.canvas.parentNode.removeChild(this.canvas);
+                      }
+                      this.canvas = null; this.gl = null; this.programs = {}; this.activeProg = null; this.activeKey = '';
+                    }
+                  };
+                }
+                var rs = window.__xenosReshade;
+                rs.cfg = cfg;
+                if (cfg.forceReload && rs.gl) {
+                  for (var k in rs.programs) {
+                    try { rs.gl.deleteProgram(rs.programs[k].p); } catch (e) {}
+                  }
+                  rs.programs = {};
+                  rs.activeProg = null;
+                  rs.activeKey = '';
+                }
+
+                function findPrimaryVideo() {
+                  var vids = document.getElementsByTagName('video');
+                  var best = null; var bestArea = 0;
+                  for (var i = 0; i < vids.length; i++) {
+                    var v = vids[i];
+                    if (v.readyState >= 2 && v.videoWidth > 64 && v.videoHeight > 64) {
+                      var r = v.getBoundingClientRect();
+                      var area = r.width * r.height;
+                      if (area > bestArea) { bestArea = area; best = v; }
+                    }
+                  }
+                  return best;
+                }
+
+                function ensureGl() {
+                  if (rs.canvas && rs.gl) return true;
+                  var c = document.createElement('canvas');
+                  c.id = 'xenos-reshade-gl-canvas';
+                  c.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483645;display:none;will-change:transform;';
+                  (document.body || document.documentElement).appendChild(c);
+                  var gl = c.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+                  if (!gl) { c.remove(); return false; }
+                  var vsSrc = 'precision mediump float;attribute vec2 aPos;attribute vec2 aUv;varying highp vec2 vTexCoord;varying mediump vec2 vScreenUv;void main(){gl_Position=vec4(aPos,0.0,1.0);vTexCoord=aUv;vScreenUv=aUv;}';
+                  var vs = gl.createShader(gl.VERTEX_SHADER);
+                  gl.shaderSource(vs, vsSrc); gl.compileShader(vs);
+                  var buf = gl.createBuffer();
+                  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+                  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,0,1, 1,-1,1,1, -1,1,0,0, 1,1,1,0]), gl.STATIC_DRAW);
+                  var tex = gl.createTexture();
+                  gl.bindTexture(gl.TEXTURE_2D, tex);
+                  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                  rs.canvas = c; rs.gl = gl; rs.vs = vs; rs.buf = buf; rs.tex = tex;
+                  try { rs.renderer = gl.getParameter(gl.RENDERER) || 'WebGL 1.0'; } catch (e) {}
+                  return true;
+                }
+
+                function ensureProgram(gl, c) {
+                  if (rs.activeKey === c.key && rs.activeProg) return rs.activeProg;
+                  if (rs.programs[c.key]) {
+                    rs.activeProg = rs.programs[c.key];
+                    rs.activeKey = c.key;
+                    return rs.activeProg;
+                  }
+                  var t0 = performance.now();
+                  var fs = gl.createShader(gl.FRAGMENT_SHADER);
+                  gl.shaderSource(fs, c.frag);
+                  gl.compileShader(fs);
+                  if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+                    gl.deleteShader(fs);
+                    return rs.activeProg;
+                  }
+                  var p = gl.createProgram();
+                  gl.attachShader(p, rs.vs);
+                  gl.attachShader(p, fs);
+                  gl.linkProgram(p);
+                  gl.deleteShader(fs);
+                  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+                    gl.deleteProgram(p);
+                    return rs.activeProg;
+                  }
+                  rs.compileMs = performance.now() - t0;
+                  var entry = {
+                    p: p,
+                    aPos: gl.getAttribLocation(p, 'aPos'),
+                    aUv: gl.getAttribLocation(p, 'aUv'),
+                    uTex: gl.getUniformLocation(p, 'uTexture'),
+                    uTexel: gl.getUniformLocation(p, 'uTexelSize'),
+                    uTime: gl.getUniformLocation(p, 'uTime'),
+                    uMap: {}
+                  };
+                  rs.programs[c.key] = entry;
+                  rs.activeProg = entry;
+                  rs.activeKey = c.key;
+                  return entry;
+                }
+
+                function renderTick() {
+                  if (!rs.running) return;
+                  var c = rs.cfg;
+                  var v = findPrimaryVideo();
+                  if (!v || !ensureGl()) {
+                    if (rs.canvas) rs.canvas.style.display = 'none';
+                    rs.rafId = requestAnimationFrame(renderTick);
+                    return;
+                  }
+                  var rect = v.getBoundingClientRect();
+                  if (rect.width < 16 || rect.height < 16) {
+                    rs.canvas.style.display = 'none';
+                    rs.rafId = requestAnimationFrame(renderTick);
+                    return;
+                  }
+                  var d0 = performance.now();
+                  var gl = rs.gl;
+                  var prog = ensureProgram(gl, c);
+                  if (!prog) { rs.rafId = requestAnimationFrame(renderTick); return; }
+
+                  var maxW = Math.max(320, Math.min(1280, Math.round(v.videoWidth * c.scale)));
+                  var maxH = Math.max(240, Math.min(720, Math.round(v.videoHeight * c.scale)));
+                  if (rs.canvas.width !== maxW || rs.canvas.height !== maxH) {
+                    rs.canvas.width = maxW;
+                    rs.canvas.height = maxH;
+                  }
+                  var st = rs.canvas.style;
+                  st.display = 'block';
+                  st.left = rect.left + 'px';
+                  st.top = rect.top + 'px';
+                  st.width = rect.width + 'px';
+                  st.height = rect.height + 'px';
+
+                  gl.viewport(0, 0, maxW, maxH);
+                  gl.useProgram(prog.p);
+                  gl.activeTexture(gl.TEXTURE0);
+                  gl.bindTexture(gl.TEXTURE_2D, rs.tex);
+                  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, v);
+                  if (prog.uTex) gl.uniform1i(prog.uTex, 0);
+                  if (prog.uTexel) gl.uniform2f(prog.uTexel, 1.0 / maxW, 1.0 / maxH);
+                  if (c.usesTime && prog.uTime) gl.uniform1f(prog.uTime, ((performance.now() - rs.startTs) % 600000) / 1000.0);
+                  if (!c.perfMode && c.uniforms) {
+                    for (var uName in c.uniforms) {
+                      var loc = prog.uMap[uName];
+                      if (loc === undefined) {
+                        loc = gl.getUniformLocation(prog.p, uName);
+                        prog.uMap[uName] = loc;
+                      }
+                      if (loc) gl.uniform1f(loc, c.uniforms[uName]);
+                    }
+                  }
+
+                  gl.bindBuffer(gl.ARRAY_BUFFER, rs.buf);
+                  if (prog.aPos >= 0) { gl.enableVertexAttribArray(prog.aPos); gl.vertexAttribPointer(prog.aPos, 2, gl.FLOAT, false, 16, 0); }
+                  if (prog.aUv >= 0) { gl.enableVertexAttribArray(prog.aUv); gl.vertexAttribPointer(prog.aUv, 2, gl.FLOAT, false, 16, 8); }
+                  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+                  var now = performance.now();
+                  rs.frameMs = rs.frameMs * 0.8 + (now - d0) * 0.2;
+                  rs.frames++;
+                  if (now - rs.fpsWindowTs >= 500) {
+                    rs.fps = Math.min(240, Math.max(1, (rs.frames * 1000) / (now - rs.fpsWindowTs)));
+                    rs.frames = 0;
+                    rs.fpsWindowTs = now;
+                  }
+                  if (now - rs.lastReportTs >= 400) {
+                    rs.lastReportTs = now;
+                    if (window.XenosWebBridge && window.XenosWebBridge.reportReshadePerf) {
+                      try { window.XenosWebBridge.reportReshadePerf(rs.fps, rs.frameMs, rs.compileMs, rs.renderer, maxW, maxH); } catch (e) {}
+                    }
+                  }
+
+                  if (v.requestVideoFrameCallback) {
+                    rs.vfcVideo = v;
+                    rs.vfcId = v.requestVideoFrameCallback(renderTick);
+                  } else {
+                    rs.rafId = requestAnimationFrame(renderTick);
+                  }
+                }
+
+                if (!rs.running) {
+                  rs.running = true;
+                  renderTick();
                 }
               } catch (e) {}
             })();

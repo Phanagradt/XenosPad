@@ -132,6 +132,10 @@ import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ControlInspectorSheetContent
 import com.example.ui.components.CreatorTouchVisualizerOverlay
 import com.example.ui.components.EditProfileMetaDialog
+import com.example.ui.components.FortniteBottomControlInspectorDock
+import com.example.ui.components.FortniteEditorTopNotchAndDrawer
+import com.example.ui.components.LocalTutorialRegistry
+import com.example.ui.components.TutorialEvent
 import com.example.ui.components.GridSettingsContent
 import com.example.ui.components.LayoutLayersSheetContent
 import com.example.ui.components.LayoutStudioHelper
@@ -211,6 +215,7 @@ fun LayoutEditorScreen(
         }
     }
 
+    val tutorialRegistry = LocalTutorialRegistry.current
     val profile = editorState.profile
     var showAddControlSheet by remember { mutableStateOf(false) }
     var showLayersSheet by remember { mutableStateOf(false) }
@@ -223,6 +228,8 @@ fun LayoutEditorScreen(
     var showUnsavedDialog by remember { mutableStateOf(false) }
     var showDeleteControlConfirm by remember { mutableStateOf(false) }
     var hideFloatingTools by remember { mutableStateOf(false) }
+    var isTopDrawerOpen by remember { mutableStateOf(false) }
+    var isBottomDrawerOpen by remember { mutableStateOf(false) }
     var showAllHitboxes by remember { mutableStateOf(false) }
     var mirrorEditorControlId by remember { mutableStateOf<String?>(null) }
     val liveVisibleLayerIds by InputBridge.visibleLayerIds.collectAsState()
@@ -298,6 +305,10 @@ fun LayoutEditorScreen(
     val handleBack = {
         if (mirrorEditorControlId != null) {
             mirrorEditorControlId = null
+        } else if (isTopDrawerOpen) {
+            isTopDrawerOpen = false
+        } else if (isBottomDrawerOpen) {
+            isBottomDrawerOpen = false
         } else if (editorState.hasUnsavedChanges) {
             showUnsavedDialog = true
         } else {
@@ -356,7 +367,11 @@ fun LayoutEditorScreen(
                 .then(
                     if (!editorState.isPlayTestMode) {
                         Modifier.pointerInput(Unit) {
-                            detectTapGestures(onTap = { onSelectControl(null) })
+                            detectTapGestures(onTap = {
+                                isTopDrawerOpen = false
+                                isBottomDrawerOpen = false
+                                onSelectControl(null)
+                            })
                         }
                     } else {
                         Modifier
@@ -440,11 +455,16 @@ fun LayoutEditorScreen(
                 isLocked = !editorState.isPlayTestMode && (ctrlLayerId in lockedLayerIds),
                 showAllHitboxes = showAllHitboxes,
                 activeProfile = profile,
-                onSelect = { onSelectControl(control.id) },
+                onSelect = {
+                    isTopDrawerOpen = false
+                    onSelectControl(control.id)
+                },
                 onCommitPercent = { xPct, yPct ->
+                    isTopDrawerOpen = false
                     onCommitControlPercent(control.id, xPct, yPct)
                 },
                 onResizeScales = { wScale, hScale ->
+                    isTopDrawerOpen = false
                     onResizeControlScales(control.id, wScale, hScale)
                 }
             )
@@ -454,193 +474,94 @@ fun LayoutEditorScreen(
             CreatorTouchVisualizerOverlay(modifier = Modifier.fillMaxSize())
         }
 
-        // TOP-LEFT CORNER: Back + Save button
-        Surface(
-            color = Color(0xD90B0E14),
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 10.dp, top = 10.dp)
-                .border(
-                    width = 1.dp,
-                    color = if (editorState.hasUnsavedChanges) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(24.dp)
-                )
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                IconButton(
-                    onClick = handleBack,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("editor_back_button")
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White
-                    )
+        // TOP-CENTER FORTNITE MOBILE HUD NOTCH + PULL-DOWN TOOL TRAY
+        FortniteEditorTopNotchAndDrawer(
+            profileName = profile.name,
+            layerCount = resolvedLayers.size,
+            hasUnsavedChanges = editorState.hasUnsavedChanges,
+            isPlayTestMode = editorState.isPlayTestMode,
+            isTopDrawerOpen = isTopDrawerOpen,
+            hideFloatingTools = hideFloatingTools,
+            gridSnapEnabled = settings.gridSnapEnabled,
+            showAllHitboxes = showAllHitboxes,
+            canUndo = editorState.undoStack.isNotEmpty(),
+            hasActiveTheme = activeButtonThemeId != null,
+            hasCustomBg = settings.customTestBgPath.isNotBlank(),
+            onToggleTopDrawer = {
+                isTopDrawerOpen = !isTopDrawerOpen
+                if (isTopDrawerOpen) {
+                    isBottomDrawerOpen = false
+                    tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_TOP_DRAWER_OPENED)
                 }
-
-                Button(
-                    onClick = onSave,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (editorState.hasUnsavedChanges) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (editorState.hasUnsavedChanges) MaterialTheme.colorScheme.onPrimary else Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier
-                        .height(38.dp)
-                        .testTag("editor_save_button")
-                ) {
-                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (editorState.hasUnsavedChanges) "Save" else "Saved",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
+            },
+            onToggleHideTools = {
+                hideFloatingTools = !hideFloatingTools
+                if (hideFloatingTools) {
+                    isTopDrawerOpen = false
+                    isBottomDrawerOpen = false
                 }
-                Spacer(Modifier.width(4.dp))
+            },
+            onExitClick = {
+                isTopDrawerOpen = false
+                isBottomDrawerOpen = false
+                if (editorState.hasUnsavedChanges) {
+                    showUnsavedDialog = true
+                } else {
+                    onBack()
+                }
+            },
+            onSave = {
+                onSave()
+                isTopDrawerOpen = false
+            },
+            onAddControl = {
+                isTopDrawerOpen = false
+                showAddControlSheet = true
+                tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_ADD_OPENED)
+            },
+            onOpenLayers = {
+                isTopDrawerOpen = false
+                showLayersSheet = true
+                tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_LAYERS_OPENED)
+            },
+            onOpenGrid = {
+                isTopDrawerOpen = false
+                showGridDialog = true
+                tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_LAYERS_OPENED)
+            },
+            onToggleHitboxes = {
+                showAllHitboxes = !showAllHitboxes
+                isTopDrawerOpen = false
+                tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_LAYERS_OPENED)
+            },
+            onUndo = {
+                onUndo()
+            },
+            onOpenTheme = {
+                isTopDrawerOpen = false
+                showThemeDialog = true
+                tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_THEME_OPENED)
+            },
+            onOpenBg = {
+                isTopDrawerOpen = false
+                showBgDialog = true
+                tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_THEME_OPENED)
+            },
+            onOpenMeta = {
+                isTopDrawerOpen = false
+                showMetaDialog = true
+                tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_THEME_OPENED)
+            },
+            onTogglePlayTest = {
+                isTopDrawerOpen = false
+                isBottomDrawerOpen = false
+                onTogglePlayTest()
+                tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_PLAYTEST_TOGGLED)
             }
-        }
+        )
 
-        // TOP-RIGHT CORNER: Compact floating tools pill (collapsible)
-        Surface(
-            color = Color(0xD90B0E14),
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 10.dp, top = 10.dp)
-                .border(1.dp, Color(0xFF314057), RoundedCornerShape(24.dp))
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                if (!hideFloatingTools) {
-                    if (!editorState.isPlayTestMode) {
-                        IconButton(
-                            onClick = { showAddControlSheet = true },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("editor_add_control_button")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = "Add Control", tint = MaterialTheme.colorScheme.primary)
-                        }
-                        IconButton(
-                            onClick = { showLayersSheet = true },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("editor_layers_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Layers,
-                                contentDescription = "Layers",
-                                tint = if (resolvedLayers.size > 1) GeForceLime else TacticalCyan
-                            )
-                        }
-                        IconButton(
-                            onClick = { showGridDialog = true },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("editor_grid_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.GridOn,
-                                contentDescription = "Grid Settings",
-                                tint = if (settings.gridSnapEnabled) MaterialTheme.colorScheme.primary else Color(0xFF9FB0C7)
-                            )
-                        }
-                        IconButton(
-                            onClick = { showAllHitboxes = !showAllHitboxes },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("editor_toggle_hitboxes_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CropFree,
-                                contentDescription = if (showAllHitboxes) "Hide All Hitboxes" else "Show All Hitboxes",
-                                tint = if (showAllHitboxes) TurboAmber else Color(0xFF9FB0C7)
-                            )
-                        }
-                        if (editorState.undoStack.isNotEmpty()) {
-                            IconButton(
-                                onClick = onUndo,
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .testTag("editor_undo_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", tint = Color.White)
-                            }
-                        }
-                        IconButton(
-                            onClick = { showThemeDialog = true },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("editor_theme_preset_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Palette,
-                                contentDescription = "Button Theme Preset",
-                                tint = if (activeButtonThemeId != null) GeForceLime else Color(0xFF9FB0C7)
-                            )
-                        }
-                        IconButton(
-                            onClick = { showBgDialog = true },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("editor_custom_bg_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Image,
-                                contentDescription = "Canvas Background",
-                                tint = if (settings.customTestBgPath.isNotBlank()) MaterialTheme.colorScheme.primary else Color(0xFF9FB0C7)
-                            )
-                        }
-                        IconButton(
-                            onClick = { showMetaDialog = true },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("editor_meta_button")
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = "Profile Name", tint = TacticalCyan)
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onTogglePlayTest,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .testTag("editor_playtest_toggle")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = if (editorState.isPlayTestMode) "Stop Test" else "Play-Test",
-                            tint = if (editorState.isPlayTestMode) MaterialTheme.colorScheme.primary else Color.White
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = { hideFloatingTools = !hideFloatingTools },
-                    modifier = Modifier
-                        .size(42.dp)
-                        .testTag("editor_toggle_hud_button")
-                ) {
-                    Icon(
-                        imageVector = if (hideFloatingTools) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                        contentDescription = if (hideFloatingTools) "Show Editor Tools" else "Hide Editor Tools",
-                        tint = Color(0xFF9FB0C7)
-                    )
-                }
-            }
-        }
-
-        // Play-test mini telemetry pill (top center, non-blocking)
-        if (editorState.isPlayTestMode && !hideFloatingTools) {
+        // Play-test mini telemetry pill (top center, below notch, non-blocking)
+        if (editorState.isPlayTestMode && !hideFloatingTools && !isTopDrawerOpen) {
             val isHeld = pressedIds.isNotEmpty()
             val accentColor = if (isHeld) MaterialTheme.colorScheme.primary else TacticalCyan
             Surface(
@@ -648,7 +569,7 @@ fun LayoutEditorScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 60.dp)
+                    .padding(top = 56.dp)
                     .border(1.dp, accentColor.copy(alpha = if (isHeld) 0.9f else 0.6f), RoundedCornerShape(16.dp))
             ) {
                 Text(
@@ -663,131 +584,50 @@ fun LayoutEditorScreen(
             }
         }
 
-        // Auto-flipping contextual selected-control floating capsule
-        // Moves to top-center when selected control is in the lower half, or bottom-center when in upper half!
+        // BOTTOM-RIGHT FORTNITE MOBILE HUD `^` TOGGLE + COLLAPSIBLE SELECTED CONTROL DOCK
         val selected = editorState.selectedControl
         if (selected != null && !editorState.isPlayTestMode && !hideFloatingTools) {
-            val dockAlignment = if (selected.yPercent >= 0.52f) {
-                Alignment.TopCenter
-            } else {
-                Alignment.BottomCenter
-            }
-            val extraPaddingModifier = if (selected.yPercent >= 0.52f) {
-                Modifier.padding(top = 62.dp, start = 12.dp, end = 12.dp)
-            } else {
-                Modifier.padding(bottom = 14.dp, start = 12.dp, end = 12.dp)
-            }
-
-            Surface(
-                color = Color(0xE8121721),
-                shape = RoundedCornerShape(20.dp),
-                tonalElevation = 6.dp,
-                modifier = Modifier
-                    .align(dockAlignment)
-                    .then(extraPaddingModifier)
-                    .border(1.dp, Color(selected.accent.hex).copy(alpha = 0.7f), RoundedCornerShape(20.dp))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Column(modifier = Modifier.padding(start = 4.dp, end = 4.dp)) {
-                        Text(
-                            text = selected.label.ifBlank { selected.binding.codeLabel },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color(selected.accent.hex),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (selected.label.isBlank()) "${selected.binding.codeLabel} • Blank" else selected.binding.codeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF9FB0C7)
-                        )
+            FortniteBottomControlInspectorDock(
+                selected = selected,
+                isExpanded = isBottomDrawerOpen,
+                onToggleExpanded = {
+                    isBottomDrawerOpen = !isBottomDrawerOpen
+                    if (isBottomDrawerOpen) {
+                        isTopDrawerOpen = false
+                        tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_INSPECTOR_OPENED)
                     }
-
-                    val isSpecialExtraControl = selected.controlType == ControlType.INVISIBLE_TOUCHPAD ||
-                        selected.controlType == ControlType.CANCEL_AIM ||
-                        selected.controlType == ControlType.LAYER_TOGGLE ||
-                        selected.controlType == ControlType.RADIAL_WHEEL ||
-                        selected.controlType == ControlType.SCREEN_MIRROR
-                    if (!isSpecialExtraControl) {
-                        OutlinedButton(
-                            onClick = { showCommandRebindSheet = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier
-                                .height(38.dp)
-                                .testTag("editor_rebind_button")
-                        ) {
-                            Text("Bind", fontSize = 12.sp)
-                        }
-                    }
-
-                    if (selected.controlType == ControlType.SCREEN_MIRROR || selected.mirrorConfig?.enabled == true) {
-                        OutlinedButton(
-                            onClick = { mirrorEditorControlId = selected.id },
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier
-                                .height(38.dp)
-                                .testTag("editor_mirror_region_quick_button")
-                        ) {
-                            Icon(Icons.Default.CropFree, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Region", fontSize = 12.sp)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = { showInspectorSheet = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier
-                            .height(38.dp)
-                            .testTag("editor_customize_button")
-                    ) {
-                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isSpecialExtraControl) "Setup" else "Style", fontSize = 12.sp)
-                    }
-
-                    IconButton(
-                        onClick = onDuplicateControl,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("editor_duplicate_control_button")
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-
-                    IconButton(
-                        onClick = { showDeleteControlConfirm = true },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("editor_delete_control_button")
-                    ) {
-                        Icon(
-                            Icons.Default.DeleteOutline,
-                            contentDescription = "Delete",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { onSelectControl(null) },
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Deselect", tint = Color(0xFF9FB0C7), modifier = Modifier.size(16.dp))
-                    }
+                },
+                onRebind = {
+                    isBottomDrawerOpen = false
+                    showCommandRebindSheet = true
+                },
+                onOpenMirrorRegion = {
+                    isBottomDrawerOpen = false
+                    mirrorEditorControlId = selected.id
+                },
+                onOpenInspector = {
+                    isBottomDrawerOpen = false
+                    showInspectorSheet = true
+                    tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_STYLE_OPENED)
+                },
+                onDuplicate = onDuplicateControl,
+                onMirror = onMirrorControl,
+                onNudge = onNudgeControl,
+                onRequestDelete = { showDeleteControlConfirm = true },
+                onDeselect = {
+                    isBottomDrawerOpen = false
+                    onSelectControl(null)
                 }
-            }
+            )
         }
     }
 
     if (showAddControlSheet) {
         ModalBottomSheet(
-            onDismissRequest = { showAddControlSheet = false },
+            onDismissRequest = {
+                showAddControlSheet = false
+                tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_ADD_CLOSED)
+            },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
             CommandPickerSheetContent(
@@ -797,6 +637,7 @@ fun LayoutEditorScreen(
                     val type = LayoutStudioHelper.controlTypeForBinding(binding)
                     onAddControl(type, binding)
                     showAddControlSheet = false
+                    tutorialRegistry?.notifyEvent(TutorialEvent.EDITOR_ADD_CLOSED)
                 }
             )
         }

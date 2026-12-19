@@ -315,7 +315,7 @@
         "senderUid": { "type": "string" },
         "senderName": { "type": "string" },
         "senderAvatarBase64": { "type": "string" },
-        "type": { "type": "string", "enum": ["NEW_BUTTON_THEME", "NEW_APP_THEME", "NEW_LAYOUT", "NEW_POST", "NEW_FOLLOWER"] },
+        "type": { "type": "string", "enum": ["NEW_BUTTON_THEME", "NEW_APP_THEME", "NEW_LAYOUT", "NEW_FILTER_PRESET", "NEW_POST", "NEW_FOLLOWER"] },
         "title": { "type": "string" },
         "body": { "type": "string" },
         "targetId": { "type": "string" },
@@ -408,6 +408,85 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderUid", "senderName", "memberUids", "text", "createdAt"]
+    },
+    "FilterPresetWorkshopItem": {
+      "title": "FilterPresetWorkshopItem",
+      "description": "Community-uploaded ReShade FX (.ini) or GeForce Freestyle game filter preset with mandatory preview screenshots.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorAvatarBase64": { "type": "string" },
+        "name": { "type": "string" },
+        "gameTitle": { "type": "string" },
+        "description": { "type": "string" },
+        "engineMode": { "type": "string", "enum": ["RESHADE", "GEFORCE_FREESTYLE"] },
+        "presetPayload": { "type": "string" },
+        "effectTags": { "type": "array" },
+        "previewImagesBase64": { "type": "array" },
+        "published": { "type": "boolean" },
+        "likesCount": { "type": "integer" },
+        "downloadsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "authorName", "name", "gameTitle", "description", "engineMode",
+        "presetPayload", "effectTags", "previewImagesBase64", "published",
+        "likesCount", "downloadsCount", "createdAt", "updatedAt"
+      ]
+    },
+    "RewardCampaign": {
+      "title": "RewardCampaign",
+      "description": "Primary-admin configured Daily Login Calendar and Tutorial Completion Reward campaign.",
+      "type": "object",
+      "properties": {
+        "calendarEnabled": { "type": "boolean" },
+        "calendarTitle": { "type": "string" },
+        "calendarDescription": { "type": "string" },
+        "campaignVersion": { "type": "integer" },
+        "calendarDays": { "type": "array" },
+        "tutorialRewardEnabled": { "type": "boolean" },
+        "tutorialRewardVersion": { "type": "integer" },
+        "tutorialRewardTitle": { "type": "string" },
+        "tutorialRewardDescription": { "type": "string" },
+        "tutorialCosmeticItemId": { "type": "string" },
+        "tutorialBonusPoints": { "type": "integer" },
+        "allowedRewardCosmeticIds": { "type": "array" },
+        "updatedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "calendarEnabled", "calendarTitle", "calendarDescription",
+        "campaignVersion", "calendarDays",
+        "tutorialRewardEnabled", "tutorialRewardVersion",
+        "tutorialRewardTitle", "tutorialRewardDescription",
+        "tutorialCosmeticItemId", "tutorialBonusPoints",
+        "allowedRewardCosmeticIds", "updatedByUid",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "UserRewardClaimState": {
+      "title": "UserRewardClaimState",
+      "description": "Per-player daily login calendar streak and tutorial reward claim state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "campaignVersion": { "type": "integer" },
+        "claimedDays": { "type": "array" },
+        "lastClaimDateKey": { "type": "string" },
+        "tutorialRewardClaimed": { "type": "boolean" },
+        "tutorialRewardClaimedVersion": { "type": "integer" },
+        "totalRewardPoints": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "campaignVersion", "claimedDays", "lastClaimDateKey",
+        "tutorialRewardClaimed", "tutorialRewardClaimedVersion",
+        "totalRewardPoints", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -434,6 +513,10 @@
     "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/CreatorNotification" },
       "description": "User notification inbox for followed creator releases and new followers."
+    },
+    "/users/{userId}/reward_claims/{claimDocId}": {
+      "schema": { "$ref": "#/entities/UserRewardClaimState" },
+      "description": "Per-player claimed daily login calendar days, tutorial reward claim status, and total reward points."
     },
     "/public_profiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },
@@ -518,6 +601,18 @@
     "/direct_chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectChatMessage" },
       "description": "Messages inside a 1-on-1 friend chat."
+    },
+    "/filter_presets/{presetId}": {
+      "schema": { "$ref": "#/entities/FilterPresetWorkshopItem" },
+      "description": "Community Game Filter and ReShade FX presets with mandatory preview screenshots."
+    },
+    "/filter_presets/{presetId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/LikeRecord" },
+      "description": "Per-user like records for Game Filter and ReShade presets."
+    },
+    "/reward_campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/RewardCampaign" },
+      "description": "Admin-managed Daily Login Calendar and Tutorial Completion Reward campaign."
     }
   }
 }

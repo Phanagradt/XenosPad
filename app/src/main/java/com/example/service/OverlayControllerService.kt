@@ -137,6 +137,7 @@ import com.example.model.ControlType
 import com.example.model.ControllerProfile
 import com.example.model.CrosshairPresets
 import com.example.model.CrosshairSettings
+import com.example.model.FilterEngineMode
 import com.example.model.FloatingBubbleConfig
 import com.example.model.FloatingBubbleStyle
 import com.example.model.GameFilterState
@@ -161,11 +162,15 @@ import com.example.ui.components.LayoutStudioHelper
 import com.example.ui.components.LiveOverlayEditToolbar
 import com.example.ui.components.MirrorRegionEditorOverlay
 import com.example.ui.components.PerformanceHudPill
+import com.example.ui.components.ReshadeLiveFpsHud
+import com.example.ui.components.ReshadeOverlayPanel
+import com.example.ui.components.toBoxAlignment
 import com.example.ui.components.ScreenFilterOverlayCanvas
 import com.example.ui.components.VirtualControlCanvasItem
 import com.example.ui.components.computeControlDimensionsDp
 import com.example.ui.components.computeOverlayBlurRadius
 import com.example.ui.components.computeOverlayDimAmount
+import com.example.ui.screens.ShaderEngineModeSelector
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.example.ui.theme.GeForceLime
@@ -491,6 +496,13 @@ class OverlayControllerService : Service() {
             launch {
                 GameFilterBridge.gpuContentSize.collect { (w, h) ->
                     gpuFilterOverlayView?.updateProjectionBufferSize(w, h)
+                }
+            }
+            launch {
+                GameFilterBridge.reshadeReloadNonce.collect { nonce ->
+                    if (nonce > 0) {
+                        gpuFilterOverlayView?.forceReloadShaders()
+                    }
                 }
             }
             launch {
@@ -896,13 +908,15 @@ class OverlayControllerService : Service() {
     private fun applyLiveFilterState(state: GameFilterState, gpuActive: Boolean) {
         filterStateFlow.value = state
         val activeStyle = state.activeStyle
-        if (activeStyle == null) {
+        val isReshade = state.isReshadeMode
+        val hasVisualFilter = state.isEnabled || (isReshade && gpuActive)
+        if (!hasVisualFilter) {
             removeScreenFilterOverlay()
             removeGpuFilterOverlay()
             return
         }
 
-        // 1. Real OpenGL ES 2.0 Live GPU Shader Surface (when MediaProjection GPU Engine is active)
+        // 1. Real OpenGL ES 2.0 Live GPU Shader Surface (supports both GeForce Freestyle & ReShade FX)
         if (gpuActive) {
             val existingGl = gpuFilterOverlayView
             if (existingGl == null) {
@@ -918,7 +932,7 @@ class OverlayControllerService : Service() {
                     applyFullScreenOverlayFlags(this)
                 }
                 val glView = FreestyleGlTextureView(this, FreestyleGlTextureView.Mode.LIVE_PROJECTION).apply {
-                    setFilterStyle(activeStyle)
+                    setFilterState(state)
                     setProjectionSurfaceCallback { surface, w, h ->
                         GameFilterBridge.publishGpuTargetSurface(surface, w, h)
                     }
@@ -928,22 +942,30 @@ class OverlayControllerService : Service() {
                 runCatching { windowManager.addView(glView, glParams) }
                 reStackAllLayers()
             } else {
-                existingGl.setFilterStyle(activeStyle)
+                existingGl.setFilterState(state)
             }
         } else {
             removeGpuFilterOverlay()
         }
 
+        val wantsReshadeHud = isReshade && (state.reshade.showFpsHud || state.reshade.showFrameTimeHud)
+        val wantsStickers = !isReshade && activeStyle != null && activeStyle.stickersEnabled
+
         // Skip adding an empty full-screen translucent Compose window when GPU shader handles
-        // all active effects and Stickers are disabled (saves a full-screen SurfaceFlinger pass).
-        if (gpuActive && !activeStyle.stickersEnabled) {
+        // all active effects and neither Stickers nor ReShade FPS HUD are enabled.
+        if (gpuActive && !wantsStickers && !wantsReshadeHud) {
+            removeScreenFilterOverlay()
+            return
+        }
+        // In non-GPU optical mode, ReShade has no optical tint canvas — only render HUD if requested
+        if (!gpuActive && isReshade && !wantsReshadeHud) {
             removeScreenFilterOverlay()
             return
         }
 
-        // 2. Compose Sticker / Quick Optical Overlay Layer
-        val dim = if (gpuActive) 0f else computeOverlayDimAmount(activeStyle)
-        val blurRadius = computeOverlayBlurRadius(activeStyle, gpuShaderActive = gpuActive)
+        // 2. Compose Sticker / Quick Optical / ReShade FPS HUD Overlay Layer
+        val dim = if (gpuActive || isReshade) 0f else computeOverlayDimAmount(activeStyle)
+        val blurRadius = if (isReshade) 0 else computeOverlayBlurRadius(activeStyle, gpuShaderActive = gpuActive)
         var baseFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         if (dim > 0.005f) {
@@ -991,12 +1013,28 @@ class OverlayControllerService : Service() {
                 setContent {
                     val currentFilter by filterStateFlow.collectAsState()
                     val gpuOn by GameFilterBridge.isGpuShaderActive.collectAsState()
+                    val gpuStats by GameFilterBridge.gpuPerfStats.collectAsState()
                     val styleToDraw = currentFilter.activeStyle
-                    if (styleToDraw != null) {
-                        ScreenFilterOverlayCanvas(
-                            style = styleToDraw,
-                            gpuShaderActive = gpuOn
-                        )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (!currentFilter.isReshadeMode && styleToDraw != null) {
+                            ScreenFilterOverlayCanvas(
+                                style = styleToDraw,
+                                gpuShaderActive = gpuOn
+                            )
+                        }
+                        if (currentFilter.isReshadeMode && (currentFilter.reshade.showFpsHud || currentFilter.reshade.showFrameTimeHud || currentFilter.reshade.showClockHud || !currentFilter.reshade.effectsEnabled)) {
+                            ReshadeLiveFpsHud(
+                                stats = gpuStats,
+                                showFps = currentFilter.reshade.showFpsHud,
+                                showFrameTime = currentFilter.reshade.showFrameTimeHud,
+                                showClock = currentFilter.reshade.showClockHud,
+                                effectsEnabled = currentFilter.reshade.effectsEnabled,
+                                hudCorner = currentFilter.reshade.hudCorner,
+                                modifier = Modifier
+                                    .align(currentFilter.reshade.hudCorner.toBoxAlignment())
+                                    .padding(12.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1013,7 +1051,7 @@ class OverlayControllerService : Service() {
     private fun removeGpuFilterOverlay() {
         gpuFilterOverlayView?.let { glView ->
             glView.setProjectionSurfaceCallback(null)
-            glView.setFilterStyle(null)
+            glView.setFilterState(null)
             runCatching { windowManager.removeViewImmediate(glView) }
         }
         gpuFilterOverlayView = null
@@ -1264,6 +1302,8 @@ class OverlayControllerService : Service() {
             setContent {
                 val filterState by GameFilterBridge.liveFilterState.collectAsState()
                 val isGpuShaderActive by GameFilterBridge.isGpuShaderActive.collectAsState()
+                val gpuStats by GameFilterBridge.gpuPerfStats.collectAsState()
+                val reshadeLogs by GameFilterBridge.reshadeLogs.collectAsState()
                 val appLang by appLanguageFlow.collectAsState()
                 val colorScheme by colorSchemeFlow.collectAsState()
                 val fontConfig by fontConfigFlow.collectAsState()
@@ -1278,48 +1318,80 @@ class OverlayControllerService : Service() {
                         LeftDockedPanelWrapper(
                             onDismiss = { filterPanelOpen.value = false }
                         ) {
-                            GeForceFilterPanelContent(
-                                filterState = filterState,
-                                compactMode = true,
-                                isGpuShaderActive = isGpuShaderActive,
-                                onToggleGpuShader = {
-                                    if (!isGpuShaderActive && filterState.activeSlot == 0) {
-                                        GameFilterBridge.selectLiveSlot(1)
-                                        serviceScope.launch {
-                                            prefsRepoRef?.setActiveFilterSlot(1)
-                                        }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ShaderEngineModeSelector(
+                                    engineMode = filterState.engineMode,
+                                    onSelectMode = { mode ->
+                                        GameFilterBridge.setEngineMode(mode)
+                                        serviceScope.launch { prefsRepoRef?.setFilterEngineMode(mode) }
                                     }
-                                    ScreenCaptureService.toggleGpuFilter(this@OverlayControllerService)
-                                },
-                                onUploadStickerClick = {
-                                    openMainApp(openFilterTab = true)
-                                },
-                                onSelectSlot = { slot ->
-                                    GameFilterBridge.selectLiveSlot(slot)
-                                    serviceScope.launch {
-                                        prefsRepoRef?.setActiveFilterSlot(slot)
-                                    }
-                                },
-                                onPreviewStyle = { previewStyle ->
-                                    GameFilterBridge.updateLiveStyle(previewStyle)
-                                },
-                                onUpdateStyle = { updatedStyle ->
-                                    GameFilterBridge.updateLiveStyle(updatedStyle)
-                                    serviceScope.launch {
-                                        prefsRepoRef?.updateFilterStyle(updatedStyle)
-                                    }
-                                },
-                                onResetSlot = {
-                                    val slot = filterState.activeSlot
-                                    if (slot in 1..3) {
-                                        GameFilterBridge.syncFromPersisted(filterState.withResetSlot(slot))
-                                        serviceScope.launch {
-                                            prefsRepoRef?.resetFilterSlot(slot)
-                                        }
-                                    }
-                                },
-                                onClose = { filterPanelOpen.value = false }
-                            )
+                                )
+                                if (filterState.isReshadeMode) {
+                                    ReshadeOverlayPanel(
+                                        reshade = filterState.reshade,
+                                        gpuStats = gpuStats,
+                                        logs = reshadeLogs,
+                                        onPreviewReshade = { next ->
+                                            GameFilterBridge.updateReshadeState(next)
+                                        },
+                                        onUpdateReshade = { next ->
+                                            GameFilterBridge.updateReshadeState(next)
+                                            serviceScope.launch { prefsRepoRef?.updateReshadeState(next) }
+                                        },
+                                        onReloadShaders = { GameFilterBridge.triggerReshadeReload() },
+                                        onClearLogs = { GameFilterBridge.clearReshadeLogs() },
+                                        isGpuShaderActive = isGpuShaderActive,
+                                        onToggleGpuShader = {
+                                            ScreenCaptureService.toggleGpuFilter(this@OverlayControllerService)
+                                        },
+                                        compactMode = true,
+                                        onClose = { filterPanelOpen.value = false }
+                                    )
+                                } else {
+                                    GeForceFilterPanelContent(
+                                        filterState = filterState,
+                                        compactMode = true,
+                                        isGpuShaderActive = isGpuShaderActive,
+                                        onToggleGpuShader = {
+                                            if (!isGpuShaderActive && filterState.activeSlot == 0) {
+                                                GameFilterBridge.selectLiveSlot(1)
+                                                serviceScope.launch {
+                                                    prefsRepoRef?.setActiveFilterSlot(1)
+                                                }
+                                            }
+                                            ScreenCaptureService.toggleGpuFilter(this@OverlayControllerService)
+                                        },
+                                        onUploadStickerClick = {
+                                            openMainApp(openFilterTab = true)
+                                        },
+                                        onSelectSlot = { slot ->
+                                            GameFilterBridge.selectLiveSlot(slot)
+                                            serviceScope.launch {
+                                                prefsRepoRef?.setActiveFilterSlot(slot)
+                                            }
+                                        },
+                                        onPreviewStyle = { previewStyle ->
+                                            GameFilterBridge.updateLiveStyle(previewStyle)
+                                        },
+                                        onUpdateStyle = { updatedStyle ->
+                                            GameFilterBridge.updateLiveStyle(updatedStyle)
+                                            serviceScope.launch {
+                                                prefsRepoRef?.updateFilterStyle(updatedStyle)
+                                            }
+                                        },
+                                        onResetSlot = {
+                                            val slot = filterState.activeSlot
+                                            if (slot in 1..3) {
+                                                GameFilterBridge.syncFromPersisted(filterState.withResetSlot(slot))
+                                                serviceScope.launch {
+                                                    prefsRepoRef?.resetFilterSlot(slot)
+                                                }
+                                            }
+                                        },
+                                        onClose = { filterPanelOpen.value = false }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -94,6 +94,8 @@ import com.example.ui.components.EpicBorderColor
 import com.example.ui.components.EpicLauncherSidebarContent
 import com.example.ui.components.EpicLeftDrawerOverlay
 import com.example.ui.components.EpicSocialPanelDrawerOverlay
+import com.example.ui.components.InteractiveTutorialCoachOverlay
+import com.example.ui.components.LocalTutorialRegistry
 import com.example.ui.components.NintendoSwitchQuickMenuOverlay
 import com.example.ui.components.PlatformBottomNavigationBar
 import com.example.ui.components.PlatformNavItem
@@ -101,8 +103,13 @@ import com.example.ui.components.PlatformTopBar
 import com.example.ui.components.Ps5ControlCenterOverlay
 import com.example.ui.components.SteamBigPictureLeftMenuOverlay
 import com.example.ui.components.SteamQuickAccessMenuOverlay
+import com.example.ui.components.TutorialGuideConfig
+import com.example.ui.components.TutorialGuideSteps
+import com.example.ui.components.TutorialSpotlightLayout
+import com.example.ui.components.TutorialSpotlightRegistry
 import com.example.ui.components.WhatsNewDialog
 import com.example.ui.components.XboxGuideOverlay
+import com.example.ui.components.tutorialTarget
 import com.example.model.FriendshipRelation
 import com.example.model.NotificationType
 import com.example.ui.screens.AdminPanelScreen
@@ -324,6 +331,10 @@ private fun NexusPadAppShell(
     val likedWorkshopLayoutIds by viewModel.likedWorkshopLayoutIds.collectAsStateWithLifecycle()
     val isLayoutWorkshopLoading by viewModel.isLayoutWorkshopLoading.collectAsStateWithLifecycle()
     val isPublishingLayout by viewModel.isPublishingLayout.collectAsStateWithLifecycle()
+    val workshopFilterPresets by viewModel.workshopFilterPresets.collectAsStateWithLifecycle()
+    val likedFilterPresetIds by viewModel.likedFilterPresetIds.collectAsStateWithLifecycle()
+    val isFilterWorkshopLoading by viewModel.isFilterWorkshopLoading.collectAsStateWithLifecycle()
+    val isPublishingFilterPreset by viewModel.isPublishingFilterPreset.collectAsStateWithLifecycle()
     val workshopAppThemes by viewModel.workshopAppThemes.collectAsStateWithLifecycle()
     val likedAppThemeIds by viewModel.likedAppThemeIds.collectAsStateWithLifecycle()
     val isAppThemeWorkshopLoading by viewModel.isAppThemeWorkshopLoading.collectAsStateWithLifecycle()
@@ -344,6 +355,9 @@ private fun NexusPadAppShell(
     val discoveredPlayers by viewModel.discoveredPlayers.collectAsStateWithLifecycle()
     val isSearchingPlayers by viewModel.isSearchingPlayers.collectAsStateWithLifecycle()
     val activeChatMessages by viewModel.activeChatMessages.collectAsStateWithLifecycle()
+    val rewardCampaign by viewModel.rewardCampaign.collectAsStateWithLifecycle()
+    val userRewardClaimState by viewModel.userRewardClaimState.collectAsStateWithLifecycle()
+    val isClaimingReward by viewModel.isClaimingReward.collectAsStateWithLifecycle()
     val isPrimaryAdmin = cloudUser?.isPrimaryAdmin() == true
     val hasUpdateBadge = updateState is UpdateUiState.UpdateAvailable || updateState is UpdateUiState.ReadyToInstall
 
@@ -365,6 +379,11 @@ private fun NexusPadAppShell(
     var showOverlayPermissionDialog by remember { mutableStateOf(false) }
     var showWhatsNewDialog by remember { mutableStateOf(false) }
     var didTriggerAutoWhatsNew by remember { mutableStateOf(false) }
+    var showAppTutorial by remember { mutableStateOf(false) }
+    var tutorialStepIndex by remember { mutableIntStateOf(0) }
+    var didTriggerAutoTutorial by remember { mutableStateOf(false) }
+    var showDailyRewardsDialog by remember { mutableStateOf(false) }
+    val tutorialRegistry = remember { TutorialSpotlightRegistry() }
     var pendingExportProfile by remember { mutableStateOf<ControllerProfile?>(null) }
     var showSteamMenu by remember { mutableStateOf(false) }
     var showSteamQuickAccess by remember { mutableStateOf(false) }
@@ -382,8 +401,30 @@ private fun NexusPadAppShell(
         viewModel.attemptSilentCloudSignIn(activity)
     }
 
-    LaunchedEffect(hasLoadedSettings, settings.hasCompletedOnboarding, settings.lastSeenWhatsNewVersionCode) {
-        if (hasLoadedSettings && settings.hasCompletedOnboarding && !didTriggerAutoWhatsNew && settings.lastSeenWhatsNewVersionCode < BuildConfig.VERSION_CODE) {
+    LaunchedEffect(
+        hasLoadedSettings,
+        settings.hasCompletedOnboarding,
+        settings.lastSeenTutorialVersionCode,
+        settings.lastSeenWhatsNewVersionCode
+    ) {
+        val needsTutorial = TutorialGuideConfig.shouldAutoShowTutorial(
+            hasLoadedSettings = hasLoadedSettings,
+            hasCompletedOnboarding = settings.hasCompletedOnboarding,
+            lastSeenTutorialVersionCode = settings.lastSeenTutorialVersionCode,
+            appVersionCode = BuildConfig.VERSION_CODE
+        )
+        if (needsTutorial && !didTriggerAutoTutorial) {
+            didTriggerAutoTutorial = true
+            tutorialStepIndex = 0
+            showAppTutorial = true
+        } else if (
+            hasLoadedSettings &&
+            settings.hasCompletedOnboarding &&
+            !needsTutorial &&
+            !showAppTutorial &&
+            !didTriggerAutoWhatsNew &&
+            settings.lastSeenWhatsNewVersionCode < BuildConfig.VERSION_CODE
+        ) {
             didTriggerAutoWhatsNew = true
             showWhatsNewDialog = true
         }
@@ -563,6 +604,112 @@ private fun NexusPadAppShell(
             myProfileClips.size * 200
     }
 
+    val goToTutorialStep: (Int) -> Unit = { rawIdx ->
+        val steps = TutorialGuideSteps.all
+        val targetIdx = rawIdx.coerceIn(0, steps.lastIndex)
+        tutorialRegistry.clearEvent()
+        tutorialStepIndex = targetIdx
+        val targetStep = steps[targetIdx]
+        val defaultProfileId = (activeProfile ?: profiles.firstOrNull())?.id
+        when (targetStep.id) {
+            TutorialGuideSteps.ID_WELCOME_MAIN_MENU -> {
+                if (currentRoute != NexusRoutes.COCKPIT) {
+                    navigatePrimaryTab(NexusRoutes.COCKPIT)
+                }
+            }
+            TutorialGuideSteps.ID_PROFILES_OPEN_EDITOR -> {
+                if (currentRoute != NexusRoutes.PROFILES) {
+                    navigatePrimaryTab(NexusRoutes.PROFILES)
+                }
+            }
+            TutorialGuideSteps.ID_EDITOR_OPEN_NOTCH,
+            TutorialGuideSteps.ID_EDITOR_ADD_CONTROLS,
+            TutorialGuideSteps.ID_EDITOR_LAYERS_GRID_HITBOX,
+            TutorialGuideSteps.ID_EDITOR_THEMES_BG_META,
+            TutorialGuideSteps.ID_EDITOR_BUTTON_INSPECTOR,
+            TutorialGuideSteps.ID_EDITOR_STYLE_ADVANCED,
+            TutorialGuideSteps.ID_EDITOR_LAYERS_AND_TEST -> {
+                if (defaultProfileId != null) {
+                    if (currentRoute?.startsWith("editor/") != true) {
+                        viewModel.openEditor(defaultProfileId)
+                        navController.navigate(NexusRoutes.editor(defaultProfileId))
+                    }
+                    if (targetStep.id == TutorialGuideSteps.ID_EDITOR_BUTTON_INSPECTOR ||
+                        targetStep.id == TutorialGuideSteps.ID_EDITOR_STYLE_ADVANCED
+                    ) {
+                        val firstControlId = editorState.profile?.controls?.firstOrNull()?.id
+                            ?: (activeProfile ?: profiles.firstOrNull())?.controls?.firstOrNull()?.id
+                        if (editorState.selectedControl == null && firstControlId != null) {
+                            viewModel.selectControl(firstControlId)
+                        }
+                    }
+                } else {
+                    // Fallback if no profiles exist: jump directly to Game Filters
+                    val filtersIdx = steps.indexOfFirst { it.id == TutorialGuideSteps.ID_FILTERS_ENGINE_GUIDE }
+                    if (filtersIdx >= 0) {
+                        tutorialStepIndex = filtersIdx
+                        navigatePrimaryTab(NexusRoutes.FILTERS)
+                    }
+                }
+            }
+            TutorialGuideSteps.ID_FILTERS_ENGINE_GUIDE,
+            TutorialGuideSteps.ID_FILTERS_WORKSHOP_PREVIEW -> {
+                if (currentRoute != NexusRoutes.FILTERS) {
+                    navigatePrimaryTab(NexusRoutes.FILTERS)
+                }
+            }
+            TutorialGuideSteps.ID_WORKSHOP_FINISH -> {
+                if (currentRoute?.startsWith("workshop/") != true) {
+                    navController.navigate(NexusRoutes.workshop(tab = 0, subTab = 3))
+                }
+            }
+        }
+    }
+
+    // Track previous route so auto-advance only reacts to genuine route transitions (never stale routes or Back taps)
+    var lastObservedTutorialRoute by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(showAppTutorial, currentRoute) {
+        if (!showAppTutorial) {
+            lastObservedTutorialRoute = currentRoute
+            return@LaunchedEffect
+        }
+        val prev = lastObservedTutorialRoute
+        lastObservedTutorialRoute = currentRoute
+
+        val steps = TutorialGuideSteps.all
+        val currentStep = steps.getOrNull(tutorialStepIndex) ?: return@LaunchedEffect
+        val nextStepId = TutorialSpotlightLayout.nextStepIdOnRouteTransition(
+            currentStepId = currentStep.id,
+            previousRoute = prev,
+            currentRoute = currentRoute
+        )
+        if (nextStepId != null) {
+            val nextIdx = steps.indexOfFirst { it.id == nextStepId }
+            if (nextIdx > tutorialStepIndex) {
+                tutorialRegistry.clearEvent()
+                tutorialStepIndex = nextIdx
+                if (nextStepId == TutorialGuideSteps.ID_FILTERS_ENGINE_GUIDE && currentRoute != NexusRoutes.FILTERS) {
+                    navigatePrimaryTab(NexusRoutes.FILTERS)
+                }
+            }
+        }
+    }
+
+    // Ensure a control is selected when landing on the Button Inspector or Style steps
+    LaunchedEffect(showAppTutorial, tutorialStepIndex, editorState.profile?.id) {
+        if (!showAppTutorial) return@LaunchedEffect
+        val currentStep = TutorialGuideSteps.all.getOrNull(tutorialStepIndex) ?: return@LaunchedEffect
+        if (currentStep.id == TutorialGuideSteps.ID_EDITOR_BUTTON_INSPECTOR ||
+            currentStep.id == TutorialGuideSteps.ID_EDITOR_STYLE_ADVANCED
+        ) {
+            val firstCtrlId = editorState.profile?.controls?.firstOrNull()?.id
+            if (editorState.selectedControl == null && firstCtrlId != null) {
+                viewModel.selectControl(firstCtrlId)
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalTutorialRegistry provides tutorialRegistry) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isSteamBigPicture = settings.platformTheme == AppPlatformTheme.STEAM_DECK
         val isEpicGames = settings.platformTheme == AppPlatformTheme.EPIC_GAMES
@@ -768,7 +915,9 @@ private fun NexusPadAppShell(
                                     }
                                 },
                                 label = { Text(tab.label) },
-                                modifier = Modifier.testTag(tab.testTag)
+                                modifier = Modifier
+                                    .tutorialTarget(tab.testTag)
+                                    .testTag(tab.testTag)
                             )
                         }
                     }
@@ -892,7 +1041,13 @@ private fun NexusPadAppShell(
                                 savedPcHostsCount = settings.savedPcHosts.size,
                                 onOpenSteamLink = { navController.navigate(NexusRoutes.STEAM_LINK) },
                                 onOpenShop = { navController.navigate(NexusRoutes.workshop(1)) },
-                                onOpenAppThemeMaker = { navController.navigate(NexusRoutes.APP_THEME_MAKER) }
+                                onOpenAppThemeMaker = { navController.navigate(NexusRoutes.APP_THEME_MAKER) },
+                                rewardCampaign = rewardCampaign,
+                                userRewardClaimState = userRewardClaimState,
+                                onOpenDailyRewards = {
+                                    viewModel.refreshRewardCampaignAndClaims()
+                                    showDailyRewardsDialog = true
+                                }
                             )
                         }
 
@@ -976,6 +1131,10 @@ private fun NexusPadAppShell(
                                 onPreviewStyle = viewModel::previewFilterStyle,
                                 onUpdateStyle = viewModel::updateFilterStyle,
                                 onResetSlot = viewModel::resetActiveFilterSlot,
+                                onSelectEngineMode = viewModel::setFilterEngineMode,
+                                onPreviewReshade = viewModel::previewReshadeState,
+                                onUpdateReshade = viewModel::updateReshadeState,
+                                onReloadReshade = viewModel::reloadReshadeShaders,
                                 onToggleGpuShader = {
                                     if (isGpuShaderActive) {
                                         ScreenCaptureService.stopGpuFilter(context)
@@ -986,7 +1145,7 @@ private fun NexusPadAppShell(
                                             if (!isOverlayRunning) {
                                                 OverlayControllerService.start(context)
                                             }
-                                            if (liveFilterState.activeSlot == 0) {
+                                            if (!liveFilterState.isReshadeMode && liveFilterState.activeSlot == 0) {
                                                 viewModel.selectFilterSlot(1)
                                             }
                                             ScreenCaptureService.toggleGpuFilter(context)
@@ -998,7 +1157,10 @@ private fun NexusPadAppShell(
                                 onSelectCrosshairPreset = viewModel::selectCrosshairPreset,
                                 onResetCrosshair = viewModel::resetCrosshair,
                                 onPickCrosshairImage = viewModel::applyCrosshairCustomImage,
-                                onToggleOverlay = toggleOverlayAction
+                                onToggleOverlay = toggleOverlayAction,
+                                onOpenFilterWorkshop = {
+                                    navController.navigate(NexusRoutes.workshop(tab = 0, subTab = 3))
+                                }
                             )
                         }
 
@@ -1074,6 +1236,19 @@ private fun NexusPadAppShell(
                                 onFloatingBubbleChange = viewModel::updateFloatingBubble,
                                 onPickCustomBubbleIcon = viewModel::importCustomBubbleIcon,
                                 onOpenWhatsNew = { showWhatsNewDialog = true },
+                                onStartTutorial = {
+                                    showSteamMenu = false
+                                    showSteamQuickAccess = false
+                                    showEpicLeftDrawer = false
+                                    showEpicSocialDrawer = false
+                                    showXboxGuide = false
+                                    showPs5ControlCenter = false
+                                    showSwitchQuickMenu = false
+                                    tutorialRegistry.clearEvent()
+                                    tutorialStepIndex = 0
+                                    navigatePrimaryTab(NexusRoutes.COCKPIT)
+                                    showAppTutorial = true
+                                },
                                 onShowTelemetryChange = viewModel::setShowTelemetryOverlay,
                                 onTouchVisualizerChange = viewModel::setTouchVisualizerEnabled,
                                 onButtonPressHighlightChange = viewModel::setButtonPressHighlightEnabled,
@@ -1298,7 +1473,18 @@ private fun NexusPadAppShell(
                                 },
                                 onAcceptFriendRequest = viewModel::acceptFriendRequest,
                                 onDeclineFriendRequest = viewModel::declineFriendRequest,
-                                onCancelFriendRequest = viewModel::cancelFriendRequest
+                                onCancelFriendRequest = viewModel::cancelFriendRequest,
+                                localFilterState = liveFilterState,
+                                workshopFilterPresets = workshopFilterPresets,
+                                likedFilterPresetIds = likedFilterPresetIds,
+                                isFilterWorkshopLoading = isFilterWorkshopLoading,
+                                isPublishingFilterPreset = isPublishingFilterPreset,
+                                onRefreshFilterWorkshop = viewModel::refreshFilterWorkshop,
+                                onPublishFilterPreset = viewModel::publishFilterPresetToWorkshop,
+                                onUpdateFilterPreset = viewModel::updateWorkshopFilterPreset,
+                                onInstallFilterPreset = viewModel::installWorkshopFilterPreset,
+                                onToggleLikeFilterPreset = viewModel::toggleLikeWorkshopFilterPreset,
+                                onDeleteFilterPreset = viewModel::deleteWorkshopFilterPreset
                             )
                         }
 
@@ -1494,6 +1680,7 @@ private fun NexusPadAppShell(
                                         NotificationType.NEW_BUTTON_THEME -> NexusRoutes.workshop(tab = 0, subTab = 0)
                                         NotificationType.NEW_APP_THEME -> NexusRoutes.workshop(tab = 0, subTab = 1)
                                         NotificationType.NEW_LAYOUT -> NexusRoutes.workshop(tab = 0, subTab = 2)
+                                        NotificationType.NEW_FILTER_PRESET -> NexusRoutes.workshop(tab = 0, subTab = 3)
                                         NotificationType.NEW_POST -> NexusRoutes.workshop(tab = 2, subTab = 0)
                                         NotificationType.NEW_FOLLOWER -> NexusRoutes.workshop(tab = 3, subTab = 0)
                                     }
@@ -1519,6 +1706,8 @@ private fun NexusPadAppShell(
                                 onGrantItem = viewModel::adminGrantItemToSelectedUser,
                                 onRevokeItem = viewModel::adminRevokeItemFromSelectedUser,
                                 onUpdateUserRoles = viewModel::adminUpdateUserRoles,
+                                rewardCampaign = rewardCampaign,
+                                onSaveRewardCampaign = viewModel::adminSaveRewardCampaign,
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -1764,6 +1953,83 @@ private fun NexusPadAppShell(
                 onDismiss = { showSwitchQuickMenu = false }
             )
         }
+
+        val isConsoleCockpitTheme = isSteamBigPicture || isEpicGames || isXbox || isPlayStation || isSwitch
+        if (currentRoute == NexusRoutes.COCKPIT &&
+            isConsoleCockpitTheme &&
+            !showAppTutorial &&
+            (rewardCampaign.calendarEnabled ||
+                (rewardCampaign.tutorialRewardEnabled && rewardCampaign.canClaimTutorialReward(userRewardClaimState)))
+        ) {
+            com.example.ui.components.ConsoleDailyRewardsPill(
+                campaign = rewardCampaign,
+                claimState = userRewardClaimState,
+                onClick = {
+                    viewModel.refreshRewardCampaignAndClaims()
+                    showDailyRewardsDialog = true
+                },
+                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomEnd)
+            )
+        }
+
+        if (showAppTutorial) {
+            InteractiveTutorialCoachOverlay(
+                stepIndex = tutorialStepIndex,
+                onStepIndexChange = { nextIdx -> goToTutorialStep(nextIdx) },
+                onPerformStepAction = { _ ->
+                    val nextIdx = (tutorialStepIndex + 1).coerceAtMost(TutorialGuideSteps.all.lastIndex)
+                    goToTutorialStep(nextIdx)
+                },
+                onFinishToMainMenu = {
+                    showAppTutorial = false
+                    tutorialStepIndex = 0
+                    viewModel.markTutorialSeen(
+                        TutorialGuideConfig.effectiveTutorialVersion(BuildConfig.VERSION_CODE)
+                    )
+                    if (settings.lastSeenWhatsNewVersionCode < BuildConfig.VERSION_CODE) {
+                        viewModel.markWhatsNewSeen(BuildConfig.VERSION_CODE)
+                    }
+                    viewModel.claimTutorialCompletionReward(silentIfAlreadyClaimed = true)
+                    navigatePrimaryTab(NexusRoutes.COCKPIT)
+                },
+                onDismissInPlace = {
+                    showAppTutorial = false
+                    viewModel.markTutorialSeen(
+                        TutorialGuideConfig.effectiveTutorialVersion(BuildConfig.VERSION_CODE)
+                    )
+                    if (settings.lastSeenWhatsNewVersionCode < BuildConfig.VERSION_CODE) {
+                        viewModel.markWhatsNewSeen(BuildConfig.VERSION_CODE)
+                    }
+                },
+                rewardCampaign = rewardCampaign,
+                userRewardClaimState = userRewardClaimState,
+                cosmeticItems = cosmeticItems,
+                isSignedIn = cloudUser != null
+            )
+        }
+
+        if (showDailyRewardsDialog) {
+            com.example.ui.components.DailyLoginCalendarDialog(
+                campaign = rewardCampaign,
+                claimState = userRewardClaimState,
+                cosmeticItems = cosmeticItems,
+                isSignedIn = cloudUser != null,
+                isClaiming = isClaimingReward,
+                hasCompletedTutorial = settings.lastSeenTutorialVersionCode >=
+                    TutorialGuideConfig.effectiveTutorialVersion(BuildConfig.VERSION_CODE),
+                onClaimToday = viewModel::claimTodayCalendarReward,
+                onClaimTutorialReward = { viewModel.claimTutorialCompletionReward(silentIfAlreadyClaimed = false) },
+                onStartTutorial = {
+                    tutorialRegistry.clearEvent()
+                    tutorialStepIndex = 0
+                    navigatePrimaryTab(NexusRoutes.COCKPIT)
+                    showAppTutorial = true
+                },
+                onSignIn = { viewModel.signInForCloudSave(activity) },
+                onDismiss = { showDailyRewardsDialog = false }
+            )
+        }
+    }
     }
 
     if (showOverlayPermissionDialog) {

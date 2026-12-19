@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.AutoFixHigh
 import com.example.model.CreatorNotification
 import com.example.model.NotificationType
 import com.example.ui.components.FramedCommunityAvatar
@@ -68,6 +69,7 @@ private fun notificationIcon(type: NotificationType): ImageVector = when (type) 
     NotificationType.NEW_BUTTON_THEME -> Icons.Default.Palette
     NotificationType.NEW_APP_THEME -> Icons.Default.DashboardCustomize
     NotificationType.NEW_LAYOUT -> Icons.Default.Gamepad
+    NotificationType.NEW_FILTER_PRESET -> Icons.Default.AutoFixHigh
     NotificationType.NEW_POST -> Icons.Default.Forum
     NotificationType.NEW_FOLLOWER -> Icons.Default.PersonAdd
 }
@@ -76,6 +78,7 @@ private fun notificationAccent(type: NotificationType): Color = when (type) {
     NotificationType.NEW_BUTTON_THEME -> GeForceLime
     NotificationType.NEW_APP_THEME -> Color(0xFFB388FF)
     NotificationType.NEW_LAYOUT -> TacticalCyan
+    NotificationType.NEW_FILTER_PRESET -> Color(0xFF00E5FF)
     NotificationType.NEW_POST -> Color(0xFFFFB300)
     NotificationType.NEW_FOLLOWER -> Color(0xFFFF4081)
 }

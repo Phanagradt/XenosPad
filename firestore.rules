@@ -221,7 +221,7 @@ service cloud.firestore {
              data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
              isOptionalBase64(data, 'senderAvatarBase64', 70000) &&
-             data.type in ['NEW_BUTTON_THEME', 'NEW_APP_THEME', 'NEW_LAYOUT', 'NEW_POST', 'NEW_FOLLOWER'] &&
+              data.type in ['NEW_BUTTON_THEME', 'NEW_APP_THEME', 'NEW_LAYOUT', 'NEW_FILTER_PRESET', 'NEW_POST', 'NEW_FOLLOWER'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.body is string && data.body.size() >= 1 && data.body.size() <= 260 &&
              (!('targetId' in data) || data.targetId == null || (data.targetId is string && data.targetId.size() <= 128)) &&
@@ -239,6 +239,59 @@ service cloud.firestore {
              data.published is bool &&
              data.likesCount is int && data.likesCount >= 0 &&
              data.downloadsCount is int && data.downloadsCount >= 0;
+    }
+
+    function isValidPreviewImageBase64(img) {
+      return img is string && img.size() >= 100 && img.size() <= 180000;
+    }
+
+    function isValidFilterPreset(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             isOptionalBase64(data, 'authorAvatarBase64', 70000) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.gameTitle is string && data.gameTitle.size() >= 1 && data.gameTitle.size() <= 100 &&
+             data.description is string && data.description.size() <= 400 &&
+             data.engineMode in ['RESHADE', 'GEFORCE_FREESTYLE'] &&
+             data.presetPayload is string && data.presetPayload.size() >= 2 && data.presetPayload.size() <= 60000 &&
+             data.effectTags is list && data.effectTags.size() <= 12 &&
+             (data.effectTags.size() == 0 || (data.effectTags[0] is string && data.effectTags[0].size() <= 40)) &&
+             data.previewImagesBase64 is list &&
+             data.previewImagesBase64.size() >= 1 &&
+             data.previewImagesBase64.size() <= 3 &&
+             isValidPreviewImageBase64(data.previewImagesBase64[0]) &&
+             (data.previewImagesBase64.size() < 2 || isValidPreviewImageBase64(data.previewImagesBase64[1])) &&
+             (data.previewImagesBase64.size() < 3 || isValidPreviewImageBase64(data.previewImagesBase64[2])) &&
+             data.published is bool &&
+             data.likesCount is int && data.likesCount >= 0 &&
+             data.downloadsCount is int && data.downloadsCount >= 0;
+    }
+
+    function isValidRewardCampaign(data) {
+      return data.calendarEnabled is bool &&
+             data.calendarTitle is string && data.calendarTitle.size() >= 1 && data.calendarTitle.size() <= 80 &&
+             data.calendarDescription is string && data.calendarDescription.size() <= 260 &&
+             data.campaignVersion is int && data.campaignVersion >= 1 && data.campaignVersion <= 100000 &&
+             data.calendarDays is list && data.calendarDays.size() <= 31 &&
+             data.tutorialRewardEnabled is bool &&
+             data.tutorialRewardVersion is int && data.tutorialRewardVersion >= 1 && data.tutorialRewardVersion <= 100000 &&
+             data.tutorialRewardTitle is string && data.tutorialRewardTitle.size() >= 1 && data.tutorialRewardTitle.size() <= 80 &&
+             data.tutorialRewardDescription is string && data.tutorialRewardDescription.size() <= 260 &&
+             data.tutorialCosmeticItemId is string && data.tutorialCosmeticItemId.size() <= 128 &&
+             data.tutorialBonusPoints is int && data.tutorialBonusPoints >= 0 && data.tutorialBonusPoints <= 100000 &&
+             data.allowedRewardCosmeticIds is list && data.allowedRewardCosmeticIds.size() <= 32 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128;
+    }
+
+    function isValidUserRewardClaimState(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.campaignVersion is int && data.campaignVersion >= 1 && data.campaignVersion <= 100000 &&
+             data.claimedDays is list && data.claimedDays.size() <= 31 &&
+             data.lastClaimDateKey is string &&
+             (data.lastClaimDateKey == '' || data.lastClaimDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+             data.tutorialRewardClaimed is bool &&
+             data.tutorialRewardClaimedVersion is int && data.tutorialRewardClaimedVersion >= 0 && data.tutorialRewardClaimedVersion <= 100000 &&
+             data.totalRewardPoints is int && data.totalRewardPoints >= 0 && data.totalRewardPoints <= 10000000;
     }
 
     match /users/{userId} {
@@ -383,6 +436,46 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(creatorId) && request.auth.uid == userId;
       }
 
+      match /reward_claims/{claimDocId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(claimDocId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && request.query.limit <= 10;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(claimDocId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'campaignVersion', 'claimedDays', 'lastClaimDateKey',
+                           'tutorialRewardClaimed', 'tutorialRewardClaimedVersion',
+                           'totalRewardPoints', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'campaignVersion', 'claimedDays', 'lastClaimDateKey',
+                           'tutorialRewardClaimed', 'tutorialRewardClaimedVersion',
+                           'totalRewardPoints', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidUserRewardClaimState(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(claimDocId) &&
+                         request.auth.uid == userId &&
+                         isValidUserRewardClaimState(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'campaignVersion', 'claimedDays', 'lastClaimDateKey',
+                           'tutorialRewardClaimed', 'tutorialRewardClaimedVersion',
+                           'totalRewardPoints', 'updatedAt'
+                         ]);
+
+        allow delete: if false;
+      }
+
       match /notifications/{notificationId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(notificationId) && request.auth.uid == userId;
         allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId && request.query.limit <= 50;
@@ -513,7 +606,15 @@ service cloud.firestore {
                              incoming().grantedByAdmin == false &&
                              (
                                itemId.matches('^builtin_[a-z0-9_]{3,60}$') ||
-                               get(/databases/$(database)/documents/cosmetic_items/$(itemId)).data.availability == 'FREE_SHOP'
+                               (
+                                 exists(/databases/$(database)/documents/cosmetic_items/$(itemId)) &&
+                                 get(/databases/$(database)/documents/cosmetic_items/$(itemId)).data.availability == 'FREE_SHOP'
+                               ) ||
+                               (
+                                 exists(/databases/$(database)/documents/reward_campaigns/default) &&
+                                 itemId in get(/databases/$(database)/documents/reward_campaigns/default).data.allowedRewardCosmeticIds &&
+                                 exists(/databases/$(database)/documents/cosmetic_items/$(itemId))
+                               )
                              )
                            )
                          );
@@ -972,6 +1073,71 @@ service cloud.firestore {
       }
     }
 
+    match /filter_presets/{presetId} {
+      allow get: if isSignedIn() && isValidId(presetId) &&
+                    (resource == null || resource.data.published == true || resource.data.ownerId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     request.query.limit <= 50 &&
+                     (resource.data.published == true || resource.data.ownerId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(presetId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'authorName', 'name', 'gameTitle', 'description',
+                         'engineMode', 'presetPayload', 'effectTags', 'previewImagesBase64',
+                         'published', 'likesCount', 'downloadsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'authorName', 'authorAvatarBase64', 'name', 'gameTitle', 'description',
+                         'engineMode', 'presetPayload', 'effectTags', 'previewImagesBase64',
+                         'published', 'likesCount', 'downloadsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().likesCount == 0 &&
+                       incoming().downloadsCount == 0 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidFilterPreset(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(presetId) &&
+                       isValidFilterPreset(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           existing().ownerId == request.auth.uid &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'gameTitle', 'description', 'engineMode',
+                             'presetPayload', 'effectTags', 'previewImagesBase64',
+                             'published', 'authorName', 'authorAvatarBase64', 'updatedAt'
+                           ])
+                         ) ||
+                         isSingleCounterDelta('likesCount', true) ||
+                         isSingleCounterDelta('downloadsCount', false)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(presetId) && existing().ownerId == request.auth.uid;
+
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isValidId(presetId) && isValidId(userId) && request.auth.uid == userId;
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+                         isValidId(presetId) &&
+                         isValidId(userId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(presetId) && isValidId(userId) && request.auth.uid == userId;
+      }
+    }
+
     // -------------------------------------------------------------------------
     // Friends System & Friend-Gated Direct Chat
     // -------------------------------------------------------------------------
@@ -1159,6 +1325,53 @@ service cloud.firestore {
                          isValidId(messageId) &&
                          existing().senderUid == request.auth.uid;
       }
+    }
+
+    match /reward_campaigns/{campaignId} {
+      allow get: if isSignedIn() && isValidId(campaignId);
+      allow list: if isSignedIn() && request.query.limit <= 10;
+
+      allow create: if isPrimaryAdmin() &&
+                       isValidId(campaignId) &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'calendarEnabled', 'calendarTitle', 'calendarDescription',
+                         'campaignVersion', 'calendarDays',
+                         'tutorialRewardEnabled', 'tutorialRewardVersion',
+                         'tutorialRewardTitle', 'tutorialRewardDescription',
+                         'tutorialCosmeticItemId', 'tutorialBonusPoints',
+                         'allowedRewardCosmeticIds', 'updatedByUid',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'calendarEnabled', 'calendarTitle', 'calendarDescription',
+                         'campaignVersion', 'calendarDays',
+                         'tutorialRewardEnabled', 'tutorialRewardVersion',
+                         'tutorialRewardTitle', 'tutorialRewardDescription',
+                         'tutorialCosmeticItemId', 'tutorialBonusPoints',
+                         'allowedRewardCosmeticIds', 'updatedByUid',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidRewardCampaign(incoming());
+
+      allow update: if isPrimaryAdmin() &&
+                       isValidId(campaignId) &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidRewardCampaign(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'calendarEnabled', 'calendarTitle', 'calendarDescription',
+                         'campaignVersion', 'calendarDays',
+                         'tutorialRewardEnabled', 'tutorialRewardVersion',
+                         'tutorialRewardTitle', 'tutorialRewardDescription',
+                         'tutorialCosmeticItemId', 'tutorialBonusPoints',
+                         'allowedRewardCosmeticIds', 'updatedByUid', 'updatedAt'
+                       ]);
+
+      allow delete: if isPrimaryAdmin() && isValidId(campaignId);
     }
   }
 }

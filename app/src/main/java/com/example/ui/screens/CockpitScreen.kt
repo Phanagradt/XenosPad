@@ -92,6 +92,8 @@ import com.example.ui.components.BetterGfnCockpitCard
 import com.example.ui.components.FullLayoutPreviewCanvas
 import com.example.ui.components.PinnedGamesHubCard
 import com.example.ui.components.PlatformHeroDashboardCard
+import com.example.ui.components.TutorialTargetIds
+import com.example.ui.components.tutorialTarget
 import com.example.model.AppFeatureSection
 import com.example.model.CustomAppThemeConfig
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -102,6 +104,9 @@ import com.example.cloud.CloudUserInfo
 import com.example.model.ButtonThemePreset
 import com.example.model.CommunityTopicPost
 import com.example.model.CommunityUserProfile
+import com.example.model.RewardCampaignConfig
+import com.example.model.UserRewardClaimState
+import com.example.ui.components.DailyLoginRewardsBannerCard
 import com.example.ui.theme.MacroViolet
 import com.example.ui.theme.TacticalCyan
 import com.example.ui.theme.TurboAmber
@@ -164,6 +169,9 @@ fun CockpitScreen(
     onOpenSteamLink: () -> Unit = {},
     onOpenShop: () -> Unit = {},
     onOpenAppThemeMaker: () -> Unit = {},
+    rewardCampaign: RewardCampaignConfig = RewardCampaignConfig(),
+    userRewardClaimState: UserRewardClaimState = UserRewardClaimState(),
+    onOpenDailyRewards: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalNexusStrings.current
@@ -376,6 +384,19 @@ fun CockpitScreen(
                         onDownloadUpdate = onDownloadUpdate,
                         onCancelDownload = onCancelUpdateDownload,
                         onInstallUpdate = onInstallUpdate
+                    )
+                }
+            }
+
+            if (rewardCampaign.calendarEnabled ||
+                (rewardCampaign.tutorialRewardEnabled && rewardCampaign.canClaimTutorialReward(userRewardClaimState))
+            ) {
+                item(key = "daily_login_rewards_banner") {
+                    DailyLoginRewardsBannerCard(
+                        campaign = rewardCampaign,
+                        claimState = userRewardClaimState,
+                        isSignedIn = cloudUser != null,
+                        onOpenCalendar = onOpenDailyRewards
                     )
                 }
             }
@@ -756,6 +777,7 @@ private fun HeroCockpitCard(
                             enabled = activeProfile != null,
                             modifier = Modifier
                                 .height(48.dp)
+                                .tutorialTarget(TutorialTargetIds.HERO_EDIT_LAYOUT)
                                 .testTag("hero_edit_layout_button")
                         ) {
                             Icon(

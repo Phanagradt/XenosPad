@@ -16,6 +16,7 @@ import com.example.model.AppPlatformTheme
 import com.example.model.ControllerNotation
 import com.example.model.CrosshairSettings
 import com.example.model.CustomAppThemeConfig
+import com.example.model.FilterEngineMode
 import com.example.model.FloatingBubbleConfig
 import com.example.model.FloatingBubbleStyle
 import com.example.model.GameFilterState
@@ -26,6 +27,7 @@ import com.example.model.PhysicalControllerConfig
 import com.example.model.PinnedGame
 import com.example.model.RecordingFps
 import com.example.model.RecordingResolution
+import com.example.model.ReshadeState
 import com.example.model.SavedPcHost
 import com.example.model.TargetPlatformMode
 import com.example.model.WebStreamQualityConfig
@@ -78,6 +80,7 @@ data class OverlaySettings(
     val floatingBubble: FloatingBubbleConfig = FloatingBubbleConfig(),
     val customTestBgPath: String = "",
     val lastSeenWhatsNewVersionCode: Int = 0,
+    val lastSeenTutorialVersionCode: Int = 0,
     val gyroAim: GyroAimConfig = GyroAimConfig(),
     val perfHud: PerfHudConfig = PerfHudConfig(),
     val webPlayerConfig: WebStreamQualityConfig = WebStreamQualityConfig(),
@@ -147,6 +150,7 @@ class PreferencesRepository(private val context: Context) {
         val FLOATING_BUBBLE_JSON = stringPreferencesKey("floating_bubble_json")
         val CUSTOM_TEST_BG_PATH = stringPreferencesKey("custom_test_bg_path")
         val LAST_SEEN_WHATS_NEW_CODE = intPreferencesKey("last_seen_whats_new_version_code")
+        val LAST_SEEN_TUTORIAL_CODE = intPreferencesKey("last_seen_tutorial_version_code")
         val GYRO_AIM_JSON = stringPreferencesKey("gyro_aim_json")
         val PERF_HUD_JSON = stringPreferencesKey("perf_hud_json")
         val WEB_PLAYER_CONFIG_JSON = stringPreferencesKey("web_player_config_json")
@@ -237,6 +241,7 @@ class PreferencesRepository(private val context: Context) {
             floatingBubble = floatingBubble,
             customTestBgPath = prefs[Keys.CUSTOM_TEST_BG_PATH] ?: "",
             lastSeenWhatsNewVersionCode = prefs[Keys.LAST_SEEN_WHATS_NEW_CODE] ?: 0,
+            lastSeenTutorialVersionCode = prefs[Keys.LAST_SEEN_TUTORIAL_CODE] ?: 0,
             gyroAim = gyroAim,
             perfHud = perfHud,
             webPlayerConfig = webPlayerConfig,
@@ -424,6 +429,27 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setFilterEngineMode(mode: FilterEngineMode) {
+        context.nexusDataStore.edit { prefs ->
+            val current = decodeFilterState(prefs[Keys.GAME_FILTER_JSON])
+            val next = current.copy(engineMode = mode)
+            prefs[Keys.GAME_FILTER_JSON] = filterAdapter.toJson(next)
+            prefs[Keys.APPEARANCE_UPDATED_AT] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun updateReshadeState(reshade: ReshadeState) {
+        context.nexusDataStore.edit { prefs ->
+            val current = decodeFilterState(prefs[Keys.GAME_FILTER_JSON])
+            val next = current.copy(
+                engineMode = FilterEngineMode.RESHADE,
+                reshade = reshade
+            )
+            prefs[Keys.GAME_FILTER_JSON] = filterAdapter.toJson(next)
+            prefs[Keys.APPEARANCE_UPDATED_AT] = System.currentTimeMillis()
+        }
+    }
+
     suspend fun updateCrosshair(crosshair: CrosshairSettings) {
         context.nexusDataStore.edit { prefs ->
             prefs[Keys.CROSSHAIR_JSON] = crosshairAdapter.toJson(crosshair)
@@ -534,6 +560,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setLastSeenWhatsNewVersionCode(versionCode: Int) {
         context.nexusDataStore.edit { prefs ->
             prefs[Keys.LAST_SEEN_WHATS_NEW_CODE] = versionCode
+        }
+    }
+
+    suspend fun setLastSeenTutorialVersionCode(versionCode: Int) {
+        context.nexusDataStore.edit { prefs ->
+            prefs[Keys.LAST_SEEN_TUTORIAL_CODE] = versionCode
         }
     }
 

@@ -124,9 +124,12 @@ import com.example.model.ButtonThemePreset
 import com.example.model.CommandCatalog
 import com.example.model.CommunityConstants
 import com.example.model.CommunityTopicPost
+import com.example.cloud.FilterWorkshopItem
 import com.example.cloud.WorkshopLayoutItem
 import com.example.model.AppThemeWorkshopItem
 import com.example.model.CommunityUserProfile
+import com.example.model.FilterEngineMode
+import com.example.model.GameFilterState
 import com.example.model.ControllerNotation
 import com.example.model.ControllerProfile
 import com.example.model.CosmeticItem
@@ -153,6 +156,7 @@ import com.example.ui.components.PlatformAdaptiveProfileHeader
 import com.example.ui.components.PlatformSegmentedTabs
 import com.example.ui.components.VirtualControlCanvasItem
 import com.example.ui.components.WorkshopAuthorBannerCard
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Gamepad
 import com.example.ui.theme.GeForceLime
@@ -297,13 +301,24 @@ fun CommunityHubScreen(
     onOpenDirectChat: (friendUid: String, friendName: String) -> Unit = { _, _ -> },
     onAcceptFriendRequest: (FriendRequestItem) -> Unit = {},
     onDeclineFriendRequest: (String) -> Unit = {},
-    onCancelFriendRequest: (String) -> Unit = {}
+    onCancelFriendRequest: (String) -> Unit = {},
+    localFilterState: GameFilterState = GameFilterState.default(),
+    workshopFilterPresets: List<FilterWorkshopItem> = emptyList(),
+    likedFilterPresetIds: Set<String> = emptySet(),
+    isFilterWorkshopLoading: Boolean = false,
+    isPublishingFilterPreset: Boolean = false,
+    onRefreshFilterWorkshop: () -> Unit = {},
+    onPublishFilterPreset: (String, String, String, FilterEngineMode, String, List<String>, List<String>, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onUpdateFilterPreset: (FilterWorkshopItem, String, String, String, FilterEngineMode, String, List<String>, List<String>, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onInstallFilterPreset: (FilterWorkshopItem) -> Unit = {},
+    onToggleLikeFilterPreset: (FilterWorkshopItem) -> Unit = {},
+    onDeleteFilterPreset: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
     val isPrimaryAdmin = cloudUser?.isPrimaryAdmin() == true
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
-    var workshopSubTab by remember(initialWorkshopSubTab) { mutableIntStateOf(initialWorkshopSubTab.coerceIn(0, 2)) }
+    var workshopSubTab by remember(initialWorkshopSubTab) { mutableIntStateOf(initialWorkshopSubTab.coerceIn(0, 3)) }
     var inspectingTheme by remember { mutableStateOf<ButtonThemePreset?>(null) }
     var inspectingPost by remember { mutableStateOf<CommunityTopicPost?>(null) }
     var viewingClip by remember { mutableStateOf<ProfileClipPost?>(null) }
@@ -410,18 +425,20 @@ fun CommunityHubScreen(
             }
 
             when (selectedTab) {
-                // 0 = Unified Workshop Hub: Button Themes | App Themes | Button Layouts
+                // 0 = Unified Workshop Hub: Button Themes | App Themes | Button Layouts | Filters / ReShade
                 0 -> {
                     PlatformSegmentedTabs(
                         tabs = listOf(
                             "Buttons" to Icons.Default.Palette,
-                            "App Themes" to Icons.Default.DashboardCustomize,
-                            "Layouts" to Icons.Default.Gamepad
+                            "App" to Icons.Default.DashboardCustomize,
+                            "Layouts" to Icons.Default.Gamepad,
+                            "Filters" to Icons.Default.AutoFixHigh
                         ),
                         selectedIndex = workshopSubTab,
                         onSelect = { sub ->
                             workshopSubTab = sub
                             if (sub == 2) onRefreshLayoutWorkshop()
+                            if (sub == 3) onRefreshFilterWorkshop()
                         },
                         testTagPrefix = "workshop_subtab"
                     )
@@ -471,7 +488,7 @@ fun CommunityHubScreen(
                             onToggleFollowCreator = onToggleFollowCreator
                         )
 
-                        else -> LayoutWorkshopTabContent(
+                        2 -> LayoutWorkshopTabContent(
                             cloudUser = cloudUser,
                             localProfiles = localProfiles,
                             workshopLayouts = workshopLayouts,
@@ -485,6 +502,23 @@ fun CommunityHubScreen(
                             onToggleLike = onToggleLikeWorkshopLayout,
                             onUpdateLayout = onUpdateWorkshopLayout,
                             onDeleteLayout = onDeleteWorkshopLayout,
+                            onOpenAuthorProfile = onOpenPublicProfile
+                        )
+
+                        else -> FilterWorkshopTabContent(
+                            cloudUser = cloudUser,
+                            filterState = localFilterState,
+                            workshopPresets = workshopFilterPresets,
+                            likedIds = likedFilterPresetIds,
+                            isLoading = isFilterWorkshopLoading,
+                            isPublishing = isPublishingFilterPreset,
+                            onSignInClick = onSignIn,
+                            onRefresh = onRefreshFilterWorkshop,
+                            onPublishPreset = onPublishFilterPreset,
+                            onUpdatePreset = onUpdateFilterPreset,
+                            onInstallPreset = onInstallFilterPreset,
+                            onToggleLike = onToggleLikeFilterPreset,
+                            onDeletePreset = onDeleteFilterPreset,
                             onOpenAuthorProfile = onOpenPublicProfile
                         )
                     }

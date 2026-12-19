@@ -234,13 +234,18 @@ data class GameFilterStyle(
 @JsonClass(generateAdapter = true)
 data class GameFilterState(
     val activeSlot: Int = 0, // 0 = Off, 1..3 = Style 1..3
-    val styles: List<GameFilterStyle> = defaultStyles()
+    val styles: List<GameFilterStyle> = defaultStyles(),
+    val engineMode: FilterEngineMode = FilterEngineMode.GEFORCE_FREESTYLE,
+    val reshade: ReshadeState = ReshadeState.default()
 ) {
+    val isReshadeMode: Boolean
+        get() = engineMode == FilterEngineMode.RESHADE
+
     val isEnabled: Boolean
-        get() = activeSlot in 1..3
+        get() = if (isReshadeMode) reshade.hasActiveTechniques else activeSlot in 1..3
 
     val activeStyle: GameFilterStyle?
-        get() = if (activeSlot in 1..3) {
+        get() = if (!isReshadeMode && activeSlot in 1..3) {
             styles.firstOrNull { it.slot == activeSlot } ?: defaultStyleForSlot(activeSlot)
         } else {
             null

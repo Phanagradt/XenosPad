@@ -806,6 +806,7 @@ fun PlatformBottomNavigationBar(
                                     .background(if (selected) Color(0xFF252525) else Color.Transparent)
                                     .clickable { onSelectRoute(tab.route) }
                                     .padding(vertical = 6.dp, horizontal = 2.dp)
+                                    .tutorialTarget(tab.testTag)
                                     .testTag(tab.testTag)
                             ) {
                                 NavIconWithOptionalBadge(
@@ -884,7 +885,9 @@ fun PlatformBottomNavigationBar(
                             )
                         },
                         label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 10.sp) },
-                        modifier = Modifier.testTag(tab.testTag)
+                        modifier = Modifier
+                            .tutorialTarget(tab.testTag)
+                            .testTag(tab.testTag)
                     )
                 }
             }

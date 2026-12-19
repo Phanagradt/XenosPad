@@ -11,6 +11,8 @@ import com.example.cloud.CloudAuthResult
 import com.example.cloud.CloudLayoutSyncRepository
 import com.example.cloud.CloudUserInfo
 import com.example.cloud.CommunityWorkshopRepository
+import com.example.cloud.FilterWorkshopItem
+import com.example.cloud.FilterWorkshopRepository
 import com.example.cloud.FriendsChatRepository
 import com.example.cloud.GoogleAuthManager
 import com.example.cloud.LayoutWorkshopRepository
@@ -56,6 +58,7 @@ import com.example.model.CustomAppThemeConfig
 import com.example.model.CustomAssetStorage
 import com.example.model.DirectChatMessage
 import com.example.model.DirectChatThread
+import com.example.model.FilterEngineMode
 import com.example.model.FloatingBubbleConfig
 import com.example.model.FloatingBubbleStyle
 import com.example.model.FriendRequestItem
@@ -63,6 +66,7 @@ import com.example.model.FriendRequestStatus
 import com.example.model.FriendSummary
 import com.example.model.FriendsChatHelpers
 import com.example.model.GameFilterState
+import com.example.model.ReshadeState
 import com.example.model.GameFilterStyle
 import com.example.model.GameGenre
 import com.example.model.GyroAimConfig
@@ -170,8 +174,10 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     private val cloudRepo by lazy { CloudLayoutSyncRepository(application) }
     private val communityRepo by lazy { CommunityWorkshopRepository(application) }
     private val layoutWorkshopRepo by lazy { LayoutWorkshopRepository(application) }
+    private val filterWorkshopRepo by lazy { FilterWorkshopRepository(application) }
     private val socialAndAppThemeRepo by lazy { SocialAndAppThemeRepository(application) }
     private val friendsChatRepo by lazy { FriendsChatRepository(application) }
+    private val rewardCampaignRepo by lazy { com.example.cloud.RewardCampaignRepository(application) }
     private val firebaseAuth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
 
     val profiles: StateFlow<List<ControllerProfile>> = profileRepo.profiles
@@ -292,6 +298,19 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
     private val _isPublishingLayout = MutableStateFlow(false)
     val isPublishingLayout: StateFlow<Boolean> = _isPublishingLayout.asStateFlow()
 
+    // Filter & ReShade Preset Workshop state
+    private val _workshopFilterPresets = MutableStateFlow<List<FilterWorkshopItem>>(emptyList())
+    val workshopFilterPresets: StateFlow<List<FilterWorkshopItem>> = _workshopFilterPresets.asStateFlow()
+
+    private val _likedFilterPresetIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedFilterPresetIds: StateFlow<Set<String>> = _likedFilterPresetIds.asStateFlow()
+
+    private val _isFilterWorkshopLoading = MutableStateFlow(false)
+    val isFilterWorkshopLoading: StateFlow<Boolean> = _isFilterWorkshopLoading.asStateFlow()
+
+    private val _isPublishingFilterPreset = MutableStateFlow(false)
+    val isPublishingFilterPreset: StateFlow<Boolean> = _isPublishingFilterPreset.asStateFlow()
+
     // App Themes Workshop, Followers & Notifications Inbox state
     private val _workshopAppThemes = MutableStateFlow<List<AppThemeWorkshopItem>>(emptyList())
     val workshopAppThemes: StateFlow<List<AppThemeWorkshopItem>> = _workshopAppThemes.asStateFlow()
@@ -333,6 +352,16 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isAdminBusy = MutableStateFlow(false)
     val isAdminBusy: StateFlow<Boolean> = _isAdminBusy.asStateFlow()
+
+    // Admin Daily Login Calendar & Tutorial Completion Rewards state
+    private val _rewardCampaign = MutableStateFlow(com.example.model.RewardCampaignConfig())
+    val rewardCampaign: StateFlow<com.example.model.RewardCampaignConfig> = _rewardCampaign.asStateFlow()
+
+    private val _userRewardClaimState = MutableStateFlow(com.example.model.UserRewardClaimState())
+    val userRewardClaimState: StateFlow<com.example.model.UserRewardClaimState> = _userRewardClaimState.asStateFlow()
+
+    private val _isClaimingReward = MutableStateFlow(false)
+    val isClaimingReward: StateFlow<Boolean> = _isClaimingReward.asStateFlow()
 
     // Friends System & Real-time In-App Direct Chat state
     private val _friends = MutableStateFlow<List<FriendSummary>>(emptyList())
@@ -380,6 +409,7 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 refreshLayoutWorkshop()
                 refreshSocialAndNotifications()
                 refreshAppThemesWorkshop()
+                refreshRewardCampaignAndClaims()
             }
         } else {
             cloudSyncJob?.cancel()
@@ -397,6 +427,8 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             _likedClipIds.value = emptySet()
             _workshopLayouts.value = emptyList()
             _likedWorkshopLayoutIds.value = emptySet()
+            _workshopFilterPresets.value = emptyList()
+            _likedFilterPresetIds.value = emptySet()
             _workshopAppThemes.value = emptyList()
             _likedAppThemeIds.value = emptySet()
             _myFollowingUids.value = emptySet()
@@ -406,6 +438,8 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             _adminSearchResults.value = emptyList()
             _adminSelectedUser.value = null
             _adminSelectedUserOwnedIds.value = emptySet()
+            _rewardCampaign.value = com.example.model.RewardCampaignConfig()
+            _userRewardClaimState.value = com.example.model.UserRewardClaimState()
             if (_cloudSyncState.value !is CloudSaveUiState.SigningIn &&
                 _cloudSyncState.value !is CloudSaveUiState.Error
             ) {
@@ -1233,6 +1267,12 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun markTutorialSeen(versionCode: Int) {
+        viewModelScope.launch {
+            prefsRepo.setLastSeenTutorialVersionCode(versionCode)
+        }
+    }
+
     fun setPlatformTheme(theme: AppPlatformTheme) {
         viewModelScope.launch {
             prefsRepo.setPlatformTheme(theme)
@@ -1466,6 +1506,30 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 _snackbarMessage.value = "Reset Style $activeSlot to default"
             }
         }
+    }
+
+    fun setFilterEngineMode(mode: FilterEngineMode) {
+        GameFilterBridge.setEngineMode(mode)
+        viewModelScope.launch {
+            prefsRepo.setFilterEngineMode(mode)
+            scheduleCloudAppearancePush()
+        }
+    }
+
+    fun previewReshadeState(reshade: ReshadeState) {
+        GameFilterBridge.updateReshadeState(reshade)
+    }
+
+    fun updateReshadeState(reshade: ReshadeState) {
+        GameFilterBridge.updateReshadeState(reshade)
+        viewModelScope.launch {
+            prefsRepo.updateReshadeState(reshade)
+            scheduleCloudAppearancePush()
+        }
+    }
+
+    fun reloadReshadeShaders() {
+        GameFilterBridge.triggerReshadeReload()
     }
 
     fun applyCustomStickerImage(imageUri: Uri) {
@@ -2453,6 +2517,119 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
             communityRepo.getPublicProfile(user.uid).onSuccess { loaded ->
                 if (loaded != null) _myPublicProfile.value = loaded
             }
+            rewardCampaignRepo.fetchCampaignConfig().onSuccess { _rewardCampaign.value = it }
+            rewardCampaignRepo.fetchUserClaimState().onSuccess { _userRewardClaimState.value = it }
+        }
+    }
+
+    fun refreshRewardCampaignAndClaims() {
+        if (_cloudUser.value == null) return
+        viewModelScope.launch {
+            communityRepo.fetchAllCosmeticItems().onSuccess {
+                _cosmeticItems.value = BuiltInShopCatalog.mergeWithRemote(it)
+            }
+            rewardCampaignRepo.fetchCampaignConfig().onSuccess { _rewardCampaign.value = it }
+            rewardCampaignRepo.fetchUserClaimState().onSuccess { _userRewardClaimState.value = it }
+        }
+    }
+
+    fun adminSaveRewardCampaign(config: com.example.model.RewardCampaignConfig) {
+        if (!isCurrentUserPrimaryAdmin()) {
+            _snackbarMessage.value = "Only the primary admin can publish rewards"
+            return
+        }
+        viewModelScope.launch {
+            _isAdminBusy.value = true
+            rewardCampaignRepo.saveCampaignConfig(config)
+                .onSuccess { saved ->
+                    _rewardCampaign.value = saved
+                    _snackbarMessage.value = "Published Daily Login Calendar & Tutorial Rewards to all players!"
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Failed to publish reward campaign"
+                }
+            _isAdminBusy.value = false
+        }
+    }
+
+    fun claimTodayCalendarReward() {
+        if (_cloudUser.value == null) {
+            _snackbarMessage.value = "Sign in with Google to claim Daily Login Calendar rewards"
+            return
+        }
+        if (_isClaimingReward.value) return
+        viewModelScope.launch {
+            _isClaimingReward.value = true
+            requireAuthorProfile()
+            val campaign = _rewardCampaign.value
+            val currentState = _userRewardClaimState.value
+            rewardCampaignRepo.claimNextCalendarDay(campaign, currentState)
+                .onSuccess { res ->
+                    _userRewardClaimState.value = res.updatedState
+                    val unlockedId = res.unlockedCosmeticId
+                    if (!unlockedId.isNullOrBlank()) {
+                        _myOwnedCosmeticIds.update { it + unlockedId }
+                    }
+                    val cosmeticName = unlockedId?.let { id ->
+                        _cosmeticItems.value.firstOrNull { it.id == id }?.name
+                    }
+                    val rewardMsg = buildString {
+                        append("Claimed Day ${res.claimedDay.dayNumber}: ${res.claimedDay.title}")
+                        if (res.claimedDay.bonusPoints > 0) append(" (+${res.claimedDay.bonusPoints} Pts)")
+                        if (!cosmeticName.isNullOrBlank()) append(" + Unlocked $cosmeticName!")
+                    }
+                    _snackbarMessage.value = rewardMsg
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not claim today's reward"
+                }
+            _isClaimingReward.value = false
+        }
+    }
+
+    fun claimTutorialCompletionReward(silentIfAlreadyClaimed: Boolean = false) {
+        val campaign = _rewardCampaign.value
+        if (!campaign.tutorialRewardEnabled) return
+        val currentState = _userRewardClaimState.value
+        if (!campaign.canClaimTutorialReward(currentState)) {
+            if (!silentIfAlreadyClaimed) {
+                _snackbarMessage.value = "Tutorial completion reward already claimed!"
+            }
+            return
+        }
+        if (_cloudUser.value == null) {
+            if (!silentIfAlreadyClaimed) {
+                _snackbarMessage.value = "Sign in with Google to claim your Tutorial Completion Reward!"
+            }
+            return
+        }
+        if (_isClaimingReward.value) return
+        viewModelScope.launch {
+            _isClaimingReward.value = true
+            requireAuthorProfile()
+            rewardCampaignRepo.claimTutorialReward(campaign, currentState)
+                .onSuccess { res ->
+                    _userRewardClaimState.value = res.updatedState
+                    val unlockedId = res.unlockedCosmeticId
+                    if (!unlockedId.isNullOrBlank()) {
+                        _myOwnedCosmeticIds.update { it + unlockedId }
+                    }
+                    val cosmeticName = unlockedId?.let { id ->
+                        _cosmeticItems.value.firstOrNull { it.id == id }?.name
+                    }
+                    val msg = buildString {
+                        append("Tutorial Reward Claimed: ${res.title}")
+                        if (res.bonusPoints > 0) append(" (+${res.bonusPoints} Pts)")
+                        if (!cosmeticName.isNullOrBlank()) append(" + Unlocked $cosmeticName!")
+                    }
+                    _snackbarMessage.value = msg
+                }
+                .onFailure { err ->
+                    if (!silentIfAlreadyClaimed) {
+                        _snackbarMessage.value = err.localizedMessage ?: "Could not claim tutorial reward"
+                    }
+                }
+            _isClaimingReward.value = false
         }
     }
 
@@ -2878,6 +3055,222 @@ class NexusViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 .onFailure { err ->
                     _snackbarMessage.value = err.localizedMessage ?: "Failed to remove layout"
+                }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Game Filter & ReShade Preset Workshop
+    // -------------------------------------------------------------------------
+
+    fun refreshFilterWorkshop() {
+        if (_cloudUser.value == null) return
+        viewModelScope.launch {
+            _isFilterWorkshopLoading.value = true
+            filterWorkshopRepo.fetchPublishedPresets(40L)
+                .onSuccess { items ->
+                    _workshopFilterPresets.value = items
+                    val liked = filterWorkshopRepo.checkLikedIds(items.map { it.id })
+                    _likedFilterPresetIds.value = liked
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not load Filter Workshop"
+                }
+            _isFilterWorkshopLoading.value = false
+        }
+    }
+
+    fun publishFilterPresetToWorkshop(
+        name: String,
+        gameTitle: String,
+        description: String,
+        engineMode: FilterEngineMode,
+        presetPayload: String,
+        effectTags: List<String>,
+        previewImagesBase64: List<String>,
+        onPublished: () -> Unit = {}
+    ) {
+        val user = _cloudUser.value
+        if (user == null) {
+            _snackbarMessage.value = "Sign in with Google to upload presets to the Workshop"
+            return
+        }
+        if (previewImagesBase64.isEmpty()) {
+            _snackbarMessage.value = "At least 1 preview screenshot is required before uploading"
+            return
+        }
+        if (_isPublishingFilterPreset.value) return
+        viewModelScope.launch {
+            _isPublishingFilterPreset.value = true
+            val authorName = _myPublicProfile.value?.username?.ifBlank { user.displayName } ?: user.displayName
+            val authorAvatar = _myPublicProfile.value?.avatarBase64
+            filterWorkshopRepo.publishPreset(
+                name = name,
+                gameTitle = gameTitle,
+                description = description,
+                engineMode = engineMode,
+                presetPayload = presetPayload,
+                effectTags = effectTags,
+                previewImagesBase64 = previewImagesBase64,
+                authorName = authorName,
+                authorAvatarBase64 = authorAvatar
+            ).onSuccess { created ->
+                _workshopFilterPresets.update { listOf(created) + it }
+                viewModelScope.launch {
+                    socialAndAppThemeRepo.notifyFollowersOfRelease(
+                        creatorName = authorName,
+                        creatorAvatarBase64 = authorAvatar,
+                        type = NotificationType.NEW_FILTER_PRESET,
+                        itemTitle = created.name,
+                        targetId = created.id
+                    )
+                }
+                _snackbarMessage.value = "Uploaded \"${created.name}\" to the Filter & ReShade Workshop!"
+                onPublished()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Failed to upload filter preset"
+            }
+            _isPublishingFilterPreset.value = false
+        }
+    }
+
+    fun updateWorkshopFilterPreset(
+        existingItem: FilterWorkshopItem,
+        name: String,
+        gameTitle: String,
+        description: String,
+        engineMode: FilterEngineMode,
+        presetPayload: String,
+        effectTags: List<String>,
+        previewImagesBase64: List<String>,
+        onUpdated: () -> Unit = {}
+    ) {
+        val user = _cloudUser.value
+        if (user == null) {
+            _snackbarMessage.value = "Sign in with Google to update presets in the Workshop"
+            return
+        }
+        if (existingItem.ownerId != user.uid) {
+            _snackbarMessage.value = "Only the preset creator can update this upload"
+            return
+        }
+        if (previewImagesBase64.isEmpty()) {
+            _snackbarMessage.value = "At least 1 preview screenshot is required"
+            return
+        }
+        if (_isPublishingFilterPreset.value) return
+        viewModelScope.launch {
+            _isPublishingFilterPreset.value = true
+            val authorName = _myPublicProfile.value?.username?.ifBlank { user.displayName } ?: user.displayName
+            val authorAvatar = _myPublicProfile.value?.avatarBase64
+            filterWorkshopRepo.updatePreset(
+                existingItem = existingItem,
+                updatedName = name,
+                updatedGameTitle = gameTitle,
+                updatedDescription = description,
+                updatedEngineMode = engineMode,
+                updatedPayload = presetPayload,
+                updatedEffectTags = effectTags,
+                updatedPreviewImagesBase64 = previewImagesBase64,
+                authorName = authorName,
+                authorAvatarBase64 = authorAvatar
+            ).onSuccess { updated ->
+                _workshopFilterPresets.update { list ->
+                    list.map { if (it.id == updated.id) updated else it }
+                }
+                _snackbarMessage.value = "Updated \"${updated.name}\" in the Filter Workshop!"
+                onUpdated()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Failed to update preset"
+            }
+            _isPublishingFilterPreset.value = false
+        }
+    }
+
+    fun installWorkshopFilterPreset(item: FilterWorkshopItem) {
+        viewModelScope.launch {
+            when (item.engineMode) {
+                FilterEngineMode.RESHADE -> {
+                    val imported = FilterWorkshopRepository.decodeReshadePreset(item)
+                        .getOrElse { err ->
+                            _snackbarMessage.value = err.localizedMessage ?: "Could not parse ReShade .ini preset"
+                            return@launch
+                        }
+                    val currentReshade = settings.value.gameFilter.reshade
+                    val nextReshade = currentReshade.withImportedPreset(imported, addAsNew = true)
+                    GameFilterBridge.setEngineMode(FilterEngineMode.RESHADE)
+                    GameFilterBridge.updateReshadeState(nextReshade)
+                    prefsRepo.setFilterEngineMode(FilterEngineMode.RESHADE)
+                    prefsRepo.updateReshadeState(nextReshade)
+                    scheduleCloudAppearancePush()
+                    filterWorkshopRepo.recordDownload(item.id)
+                    _workshopFilterPresets.update { list ->
+                        list.map { if (it.id == item.id) it.copy(downloadsCount = it.downloadsCount + 1) else it }
+                    }
+                    _snackbarMessage.value = "Installed & activated ReShade preset \"${item.name}\" by ${item.authorName}"
+                }
+
+                FilterEngineMode.GEFORCE_FREESTYLE -> {
+                    val decoded = FilterWorkshopRepository.decodeFreestyleStyle(item)
+                        .getOrElse { err ->
+                            _snackbarMessage.value = err.localizedMessage ?: "Could not parse Freestyle preset"
+                            return@launch
+                        }
+                    val currentFilter = settings.value.gameFilter
+                    val targetSlot = if (currentFilter.activeSlot in 1..3) currentFilter.activeSlot else 1
+                    val installedStyle = decoded.copy(
+                        slot = targetSlot,
+                        name = item.name.take(36)
+                    )
+                    GameFilterBridge.setEngineMode(FilterEngineMode.GEFORCE_FREESTYLE)
+                    GameFilterBridge.updateLiveStyle(installedStyle)
+                    GameFilterBridge.selectLiveSlot(targetSlot)
+                    prefsRepo.setFilterEngineMode(FilterEngineMode.GEFORCE_FREESTYLE)
+                    prefsRepo.updateFilterStyle(installedStyle)
+                    prefsRepo.setActiveFilterSlot(targetSlot)
+                    scheduleCloudAppearancePush()
+                    filterWorkshopRepo.recordDownload(item.id)
+                    _workshopFilterPresets.update { list ->
+                        list.map { if (it.id == item.id) it.copy(downloadsCount = it.downloadsCount + 1) else it }
+                    }
+                    _snackbarMessage.value = "Installed \"${item.name}\" into Freestyle Slot $targetSlot"
+                }
+            }
+        }
+    }
+
+    fun toggleLikeWorkshopFilterPreset(item: FilterWorkshopItem) {
+        if (_cloudUser.value == null) {
+            _snackbarMessage.value = "Sign in with Google to like community presets"
+            return
+        }
+        val currentlyLiked = item.id in _likedFilterPresetIds.value
+        viewModelScope.launch {
+            filterWorkshopRepo.toggleLike(item.id, currentlyLiked)
+                .onSuccess { nowLiked ->
+                    _likedFilterPresetIds.update { if (nowLiked) it + item.id else it - item.id }
+                    val delta = if (nowLiked) 1 else -1
+                    _workshopFilterPresets.update { list ->
+                        list.map {
+                            if (it.id == item.id) it.copy(likesCount = (it.likesCount + delta).coerceAtLeast(0)) else it
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Could not update like"
+                }
+        }
+    }
+
+    fun deleteWorkshopFilterPreset(presetId: String) {
+        viewModelScope.launch {
+            filterWorkshopRepo.deletePreset(presetId)
+                .onSuccess {
+                    _workshopFilterPresets.update { list -> list.filterNot { it.id == presetId } }
+                    _snackbarMessage.value = "Removed preset from Filter Workshop"
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Failed to remove preset"
                 }
         }
     }

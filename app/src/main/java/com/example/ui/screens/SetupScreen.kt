@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,9 +54,11 @@ import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
@@ -225,6 +228,7 @@ fun SetupScreen(
     onFloatingBubbleChange: (FloatingBubbleConfig) -> Unit,
     onPickCustomBubbleIcon: (Uri) -> Unit,
     onOpenWhatsNew: () -> Unit,
+    onStartTutorial: () -> Unit = {},
     onShowTelemetryChange: (Boolean) -> Unit,
     onTouchVisualizerChange: (Boolean) -> Unit = {},
     onButtonPressHighlightChange: (Boolean) -> Unit = {},
@@ -422,6 +426,85 @@ fun SetupScreen(
                         }
                     }
                 }
+
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(palette.cardBorder)
+                )
+                Spacer(Modifier.height(4.dp))
+
+                // Always-accessible Tutorial quick-launch button in Settings sidebar
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(palette.pillShape)
+                        .background(TacticalCyan.copy(alpha = 0.14f))
+                        .border(
+                            width = 1.dp,
+                            color = TacticalCyan.copy(alpha = 0.5f),
+                            shape = palette.pillShape
+                        )
+                        .clickable { onStartTutorial() }
+                        .testTag("settings_start_tutorial_sidebar_btn"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (wideSidebar) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.School,
+                                contentDescription = "Start Tutorial",
+                                tint = TacticalCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (palette.theme == AppPlatformTheme.STEAM_DECK) {
+                                    "TUTORIAL"
+                                } else {
+                                    "Tutorial"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = TacticalCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.School,
+                                contentDescription = "Start Tutorial",
+                                tint = TacticalCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Tutorial",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = TacticalCyan,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
 
             // Vertical divider between sidebar and detail pane
@@ -480,6 +563,70 @@ fun SetupScreen(
 
                 when (selectedCategory) {
                     SettingsCategory.UPDATE -> {
+                        item(key = "tutorial_launcher_card") {
+                            PlatformFeatureCard {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(TacticalCyan.copy(alpha = 0.16f))
+                                            .border(
+                                                1.dp,
+                                                TacticalCyan.copy(alpha = 0.45f),
+                                                RoundedCornerShape(12.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.School,
+                                            contentDescription = null,
+                                            tint = TacticalCyan,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Interactive App Tutorial & Feature Guide",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = palette.textPrimary
+                                        )
+                                        Text(
+                                            text = "Learn what each button mode does, how to use the HUD Editor, and master Game Filters & ReShade FX.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.textSecondary
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = onStartTutorial,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_start_tutorial_btn"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = TacticalCyan,
+                                        contentColor = Color(0xFF061318)
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Start Tutorial on Main Menu",
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
                         item {
                             GitHubUpdateCard(
                                 savedRepoSlug = settings.githubRepoSlug,

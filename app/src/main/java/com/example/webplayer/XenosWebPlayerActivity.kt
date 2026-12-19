@@ -129,6 +129,7 @@ import com.example.data.OverlaySettings
 import com.example.data.PreferencesRepository
 import com.example.data.ProfileRepository
 import com.example.filter.GameFilterBridge
+import com.example.filter.GpuPerfStats
 import com.example.input.GyroAimEngine
 import com.example.input.InputBridge
 import com.example.input.PhysicalControllerInfo
@@ -138,6 +139,7 @@ import com.example.model.AxisPair
 import com.example.model.ButtonMirrorConfig
 import com.example.model.ControlType
 import com.example.model.ControllerProfile
+import com.example.model.FilterEngineMode
 import com.example.model.GameFilterState
 import com.example.model.GameFilterStyle
 import com.example.model.GfnRegionPreset
@@ -146,6 +148,7 @@ import com.example.model.LAYER_ID_MAIN
 import com.example.model.LayoutLayer
 import com.example.model.LocalNexusStrings
 import com.example.model.PhysicalControllerConfig
+import com.example.model.ReshadeState
 import com.example.model.StickerPreset
 import com.example.model.VirtualControl
 import com.example.model.WebRtcStreamStats
@@ -164,7 +167,11 @@ import com.example.ui.components.LayoutLayersSheetContent
 import com.example.ui.components.LayoutStudioHelper
 import com.example.ui.components.MirrorRegionEditorOverlay
 import com.example.ui.components.PositionedVirtualControl
+import com.example.ui.components.ReshadeLiveFpsHud
+import com.example.ui.components.ReshadeOverlayPanel
+import com.example.ui.components.toBoxAlignment
 import com.example.ui.components.StickerOverlayCanvas
+import com.example.ui.screens.ShaderEngineModeSelector
 import com.example.ui.theme.NexusPadTheme
 import com.example.ui.theme.TacticalCyan
 import com.example.ui.theme.TurboAmber
@@ -312,6 +319,26 @@ class XenosWebPlayerActivity : ComponentActivity() {
                 _mouseCursorState.value = _mouseCursorState.value.copy(visible = false)
                 handleQueueCompletedIfNeeded()
             }
+        }
+
+        @JavascriptInterface
+        fun reportReshadePerf(fps: Float, frameMs: Float, compileMs: Float, renderer: String, width: Int, height: Int) {
+            val reshade = GameFilterBridge.liveFilterState.value.reshade
+            val activeSpecs = reshade.activePreset.activeOrderedSpecs()
+            GameFilterBridge.publishGpuPerfStats(
+                GpuPerfStats(
+                    fps = fps.coerceIn(1f, 240f),
+                    frameTimeMs = frameMs.coerceIn(0.1f, 250f),
+                    compileTimeMs = compileMs.coerceAtLeast(0f),
+                    activePassCount = activeSpecs.size,
+                    estimatedTaps = 1 + activeSpecs.sumOf { it.cost.estimatedTaps },
+                    performanceMode = reshade.performanceMode,
+                    engineMode = FilterEngineMode.RESHADE,
+                    glRenderer = renderer.ifBlank { "WebGL 1.0" },
+                    resolutionLabel = "${width}x${height}",
+                    activeTechniques = activeSpecs.map { it.displayTitle }
+                )
+            )
         }
 
         @JavascriptInterface
@@ -611,6 +638,39 @@ class XenosWebPlayerActivity : ComponentActivity() {
                                 applyLiveStyleAndBootstrap(updatedSettings)
                                 lifecycleScope.launch { prefsRepo.resetFilterSlot(slot) }
                             }
+                        },
+                        onSelectFilterEngineMode = { mode ->
+                            GameFilterBridge.setEngineMode(mode)
+                            val nextFilter = GameFilterBridge.liveFilterState.value.copy(engineMode = mode)
+                            val updatedSettings = effectiveSettings.copy(gameFilter = nextFilter)
+                            latestSettings = updatedSettings
+                            applyLiveStyleAndBootstrap(updatedSettings)
+                            lifecycleScope.launch { prefsRepo.setFilterEngineMode(mode) }
+                        },
+                        onPreviewReshade = { reshade ->
+                            GameFilterBridge.updateReshadeState(reshade)
+                            val nextFilter = GameFilterBridge.liveFilterState.value.copy(
+                                engineMode = FilterEngineMode.RESHADE,
+                                reshade = reshade
+                            )
+                            val updatedSettings = effectiveSettings.copy(gameFilter = nextFilter)
+                            latestSettings = updatedSettings
+                            applyLiveStyleAndBootstrap(updatedSettings)
+                        },
+                        onUpdateReshade = { reshade ->
+                            GameFilterBridge.updateReshadeState(reshade)
+                            val nextFilter = GameFilterBridge.liveFilterState.value.copy(
+                                engineMode = FilterEngineMode.RESHADE,
+                                reshade = reshade
+                            )
+                            val updatedSettings = effectiveSettings.copy(gameFilter = nextFilter)
+                            latestSettings = updatedSettings
+                            applyLiveStyleAndBootstrap(updatedSettings)
+                            lifecycleScope.launch { prefsRepo.updateReshadeState(reshade) }
+                        },
+                        onReloadReshade = {
+                            GameFilterBridge.triggerReshadeReload()
+                            applyLiveStyleAndBootstrap(latestSettings, forceReloadReshade = true)
                         },
                         onPickStickerImage = { uri ->
                             lifecycleScope.launch {
@@ -1322,9 +1382,9 @@ class XenosWebPlayerActivity : ComponentActivity() {
     }
 
     private var lastAppliedBootstrapKey: Pair<WebStreamQualityConfig, PhysicalControllerConfig>? = null
-    private var lastAppliedVideoStyleKey: Triple<GameFilterStyle?, Boolean, Boolean>? = null
+    private var lastAppliedVideoStyleKey: Triple<GameFilterState, Boolean, Boolean>? = null
 
-    private fun applyLiveStyleAndBootstrap(settings: OverlaySettings) {
+    private fun applyLiveStyleAndBootstrap(settings: OverlaySettings, forceReloadReshade: Boolean = false) {
         val web = mainWebView ?: return
         runOnUiThread {
             if (mainWebView !== web) return@runOnUiThread
@@ -1344,20 +1404,48 @@ class XenosWebPlayerActivity : ComponentActivity() {
                 )
             }
             val styleKey = Triple(
-                settings.gameFilter.activeStyle,
+                settings.gameFilter,
                 settings.webPlayerConfig.stretchVideoToFill,
                 settings.webPlayerConfig.enableCssFilters
             )
-            if (styleKey != lastAppliedVideoStyleKey) {
+            if (forceReloadReshade || styleKey != lastAppliedVideoStyleKey) {
                 lastAppliedVideoStyleKey = styleKey
-                web.evaluateJavascript(
-                    BetterGfnScriptEngine.buildVideoStyleScript(
-                        style = settings.gameFilter.activeStyle,
-                        stretchToFill = settings.webPlayerConfig.stretchVideoToFill,
-                        enableCssFilters = settings.webPlayerConfig.enableCssFilters
-                    ),
-                    null
-                )
+                if (settings.gameFilter.isReshadeMode) {
+                    web.evaluateJavascript(
+                        BetterGfnScriptEngine.buildVideoStyleScript(
+                            style = null,
+                            stretchToFill = settings.webPlayerConfig.stretchVideoToFill,
+                            enableCssFilters = false
+                        ),
+                        null
+                    )
+                    web.evaluateJavascript(
+                        BetterGfnScriptEngine.buildReshadeWebGlScript(
+                            reshade = settings.gameFilter.reshade,
+                            stretchToFill = settings.webPlayerConfig.stretchVideoToFill,
+                            enableFilters = settings.webPlayerConfig.enableCssFilters,
+                            forceReload = forceReloadReshade
+                        ),
+                        null
+                    )
+                } else {
+                    web.evaluateJavascript(
+                        BetterGfnScriptEngine.buildReshadeWebGlScript(
+                            reshade = null,
+                            stretchToFill = settings.webPlayerConfig.stretchVideoToFill,
+                            enableFilters = false
+                        ),
+                        null
+                    )
+                    web.evaluateJavascript(
+                        BetterGfnScriptEngine.buildVideoStyleScript(
+                            style = settings.gameFilter.activeStyle,
+                            stretchToFill = settings.webPlayerConfig.stretchVideoToFill,
+                            enableCssFilters = settings.webPlayerConfig.enableCssFilters
+                        ),
+                        null
+                    )
+                }
             }
         }
     }
@@ -1452,14 +1540,25 @@ class XenosWebPlayerActivity : ComponentActivity() {
                     ),
                     null
                 )
-                view?.evaluateJavascript(
-                    BetterGfnScriptEngine.buildVideoStyleScript(
-                        style = latestSettings.gameFilter.activeStyle,
-                        stretchToFill = latestWebConfig.stretchVideoToFill,
-                        enableCssFilters = latestWebConfig.enableCssFilters
-                    ),
-                    null
-                )
+                if (latestSettings.gameFilter.isReshadeMode) {
+                    view?.evaluateJavascript(
+                        BetterGfnScriptEngine.buildReshadeWebGlScript(
+                            reshade = latestSettings.gameFilter.reshade,
+                            stretchToFill = latestWebConfig.stretchVideoToFill,
+                            enableFilters = latestWebConfig.enableCssFilters
+                        ),
+                        null
+                    )
+                } else {
+                    view?.evaluateJavascript(
+                        BetterGfnScriptEngine.buildVideoStyleScript(
+                            style = latestSettings.gameFilter.activeStyle,
+                            stretchToFill = latestWebConfig.stretchVideoToFill,
+                            enableCssFilters = latestWebConfig.enableCssFilters
+                        ),
+                        null
+                    )
+                }
             }
         }
 
@@ -1597,6 +1696,10 @@ private fun WebPlayerScreenContent(
     onPreviewFilterStyle: (GameFilterStyle) -> Unit,
     onUpdateFilterStyle: (GameFilterStyle) -> Unit,
     onResetFilterSlot: () -> Unit,
+    onSelectFilterEngineMode: (FilterEngineMode) -> Unit = {},
+    onPreviewReshade: (ReshadeState) -> Unit = {},
+    onUpdateReshade: (ReshadeState) -> Unit = {},
+    onReloadReshade: () -> Unit = {},
     onPickStickerImage: (Uri) -> Unit,
     onToggleStretch: () -> Unit,
     onToggleCrosshair: () -> Unit,
@@ -2531,24 +2634,65 @@ private fun WebPlayerScreenContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(10.dp)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    GeForceFilterPanelContent(
-                        filterState = settings.gameFilter,
-                        onSelectSlot = onSelectFilterSlot,
-                        onPreviewStyle = onPreviewFilterStyle,
-                        onUpdateStyle = onUpdateFilterStyle,
-                        onResetSlot = onResetFilterSlot,
-                        onUploadStickerClick = {
-                            stickerPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        compactMode = true,
-                        onClose = { showFullFilterStudio = false }
+                    val gpuStats by GameFilterBridge.gpuPerfStats.collectAsStateWithLifecycle()
+                    val reshadeLogs by GameFilterBridge.reshadeLogs.collectAsStateWithLifecycle()
+                    ShaderEngineModeSelector(
+                        engineMode = settings.gameFilter.engineMode,
+                        onSelectMode = onSelectFilterEngineMode
                     )
+                    if (settings.gameFilter.isReshadeMode) {
+                        ReshadeOverlayPanel(
+                            reshade = settings.gameFilter.reshade,
+                            gpuStats = gpuStats,
+                            logs = reshadeLogs,
+                            onPreviewReshade = onPreviewReshade,
+                            onUpdateReshade = onUpdateReshade,
+                            onReloadShaders = onReloadReshade,
+                            onClearLogs = { GameFilterBridge.clearReshadeLogs() },
+                            compactMode = true,
+                            onClose = { showFullFilterStudio = false }
+                        )
+                    } else {
+                        GeForceFilterPanelContent(
+                            filterState = settings.gameFilter,
+                            onSelectSlot = onSelectFilterSlot,
+                            onPreviewStyle = onPreviewFilterStyle,
+                            onUpdateStyle = onUpdateFilterStyle,
+                            onResetSlot = onResetFilterSlot,
+                            onUploadStickerClick = {
+                                stickerPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            compactMode = true,
+                            onClose = { showFullFilterStudio = false }
+                        )
+                    }
                 }
             }
+        }
+
+        // Authentic ReShade OSD HUD (FPS / Frame-Time / Clock / Bypass) in Web Play
+        val rsHud = settings.gameFilter.reshade
+        if (settings.gameFilter.isReshadeMode &&
+            (rsHud.hasActiveTechniques || !rsHud.effectsEnabled) &&
+            (rsHud.showFpsHud || rsHud.showFrameTimeHud || rsHud.showClockHud || !rsHud.effectsEnabled)
+        ) {
+            val gpuStats by GameFilterBridge.gpuPerfStats.collectAsStateWithLifecycle()
+            ReshadeLiveFpsHud(
+                stats = gpuStats,
+                showFps = rsHud.showFpsHud,
+                showFrameTime = rsHud.showFrameTimeHud,
+                showClock = rsHud.showClockHud,
+                effectsEnabled = rsHud.effectsEnabled,
+                hudCorner = rsHud.hudCorner,
+                modifier = Modifier
+                    .align(rsHud.hudCorner.toBoxAlignment())
+                    .padding(12.dp)
+            )
         }
 
         // 8. In-App OAuth Popup Window Overlay (NVIDIA / Steam / Epic / Microsoft sign-in)

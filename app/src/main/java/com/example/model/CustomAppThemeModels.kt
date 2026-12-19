@@ -81,6 +81,7 @@ enum class NotificationType(val wireId: String, val badgeLabel: String) {
     NEW_BUTTON_THEME("NEW_BUTTON_THEME", "Button Theme"),
     NEW_APP_THEME("NEW_APP_THEME", "App Theme"),
     NEW_LAYOUT("NEW_LAYOUT", "Button Layout"),
+    NEW_FILTER_PRESET("NEW_FILTER_PRESET", "Filter / ReShade"),
     NEW_POST("NEW_POST", "Community Post"),
     NEW_FOLLOWER("NEW_FOLLOWER", "New Follower");
 

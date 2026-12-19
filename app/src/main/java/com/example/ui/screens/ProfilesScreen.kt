@@ -83,7 +83,9 @@ import com.example.ui.components.PlatformFeatureHeader
 import com.example.ui.components.PlatformSegmentedTabs
 import com.example.ui.components.ShareCodeExportDialog
 import com.example.ui.components.ShareCodeImportDialog
+import com.example.ui.components.TutorialTargetIds
 import com.example.ui.components.rememberPlatformFeaturePalette
+import com.example.ui.components.tutorialTarget
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MacroViolet
 import com.example.ui.theme.TacticalCyan
@@ -315,10 +317,13 @@ fun ProfilesScreen(
                             }
                         }
                     } else {
+                        val tutorialTargetProfileId = filtered.firstOrNull { it.id == activeProfileId }?.id
+                            ?: filtered.firstOrNull()?.id
                         items(filtered, key = { it.id }) { profile ->
                             ProfileCard(
                                 profile = profile,
                                 isActive = profile.id == activeProfileId,
+                                isTutorialEditTarget = profile.id == tutorialTargetProfileId,
                                 canDelete = profiles.size > 1,
                                 onSetActive = { onSetActive(profile.id) },
                                 onEdit = { onEditProfile(profile.id) },
@@ -437,6 +442,7 @@ fun ProfilesScreen(
 private fun ProfileCard(
     profile: ControllerProfile,
     isActive: Boolean,
+    isTutorialEditTarget: Boolean = false,
     canDelete: Boolean,
     onSetActive: () -> Unit,
     onEdit: () -> Unit,
@@ -662,6 +668,13 @@ private fun ProfileCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .then(
+                            if (isTutorialEditTarget) {
+                                Modifier.tutorialTarget(TutorialTargetIds.PROFILE_EDIT_FIRST)
+                            } else {
+                                Modifier
+                            }
+                        )
                         .testTag("edit_profile_${profile.id}")
                 ) {
                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))

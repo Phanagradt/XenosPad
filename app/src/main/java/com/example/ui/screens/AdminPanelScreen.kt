@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonSearch
@@ -90,7 +91,9 @@ import com.example.model.CosmeticItem
 import com.example.model.CosmeticItemType
 import com.example.model.CosmeticPalettes
 import com.example.model.ItemAvailability
+import com.example.model.RewardCampaignConfig
 import com.example.model.VerificationIconPreset
+import com.example.ui.components.AdminRewardsTab
 import com.example.ui.components.AdminRoleBadge
 import com.example.ui.components.AdminRoleGoldDeep
 import com.example.ui.components.AdminRoleGoldLight
@@ -140,12 +143,14 @@ fun AdminPanelScreen(
     onGrantItem: (CosmeticItem) -> Unit,
     onRevokeItem: (CosmeticItem) -> Unit,
     onUpdateUserRoles: (CommunityUserProfile, adminRole: Boolean, verifiedRole: Boolean) -> Unit,
+    rewardCampaign: RewardCampaignConfig = RewardCampaignConfig(),
+    onSaveRewardCampaign: (RewardCampaignConfig) -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
 
     val isAuthorized = cloudUser?.isPrimaryAdmin() == true
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Create Items, 1=Users & Grant, 2=Roles & Badges
+    var activeTab by remember { mutableIntStateOf(0) } // 0=Items, 1=Grant, 2=Roles, 3=Rewards
 
     LaunchedEffect(isAuthorized) {
         if (isAuthorized) {
@@ -257,7 +262,8 @@ fun AdminPanelScreen(
                 val tabs = listOf(
                     Triple(0, "Items", Icons.Default.Add),
                     Triple(1, "Grant", Icons.Default.CardGiftcard),
-                    Triple(2, "Roles", Icons.Default.VerifiedUser)
+                    Triple(2, "Roles", Icons.Default.VerifiedUser),
+                    Triple(3, "Rewards", Icons.Default.EmojiEvents)
                 )
                 tabs.forEachIndexed { idx, (tabIdx, label, icon) ->
                     SegmentedButton(
@@ -267,7 +273,7 @@ fun AdminPanelScreen(
                         icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("admin_tab_${label.lowercase()}")
                     ) {
-                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -308,6 +314,13 @@ fun AdminPanelScreen(
                     searchedUsers = searchedUsers,
                     onSearchUsers = onSearchUsers,
                     onUpdateUserRoles = onUpdateUserRoles
+                )
+
+                3 -> AdminRewardsTab(
+                    campaign = rewardCampaign,
+                    cosmeticItems = cosmeticItems,
+                    isBusy = isBusy,
+                    onSaveCampaign = onSaveRewardCampaign
                 )
             }
         }

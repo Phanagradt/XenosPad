@@ -7,6 +7,14 @@ import com.example.cloud.CloudLayoutSyncRepository
 import com.example.data.ProfileRepository
 import com.example.filter.FreestyleGlTextureView
 import com.example.filter.GameFilterBridge
+import com.example.filter.ReshadeGlslCompiler
+import com.example.model.FilterEngineMode
+import com.example.model.ReshadeHudCorner
+import com.example.model.ReshadeIniCodec
+import com.example.model.ReshadePreset
+import com.example.model.ReshadeState
+import com.example.model.ReshadeTechniqueSpec
+import com.example.model.ReshadeUiStyle
 import com.example.model.AppColorSchemeConfig
 import com.example.model.AppFontConfig
 import com.example.model.AppFontPreset
@@ -3213,7 +3221,641 @@ class ExampleUnitTest {
 
         InputBridge.releaseAll()
     }
+
+    @Test
+    fun `optimized freestyle glsl compiler strips disabled modules and emits pure passthrough when off`() {
+        val pass = ReshadeGlslCompiler.compileFreestyleFragmentShader(style = null, externalOes = false)
+        assertEquals(0, pass.activePassCount)
+        assertEquals(1, pass.estimatedTaps)
+        assertFalse(pass.fragmentSource.contains("uSharpenParams"))
+        assertFalse(pass.fragmentSource.contains("uColorParams"))
+        assertTrue(pass.fragmentSource.contains("varying highp vec2 vTexCoord;"))
+
+        val emptyStyle = GameFilterStyle(slot = 1, name = "Empty")
+        val emptyCompiled = ReshadeGlslCompiler.compileFreestyleFragmentShader(emptyStyle, externalOes = true)
+        assertEquals(0, emptyCompiled.activePassCount)
+        assertTrue(emptyCompiled.fragmentSource.contains("GL_OES_EGL_image_external"))
+
+        val colorOnly = GameFilterStyle(
+            slot = 1,
+            name = "Color Only",
+            colorEnabled = true,
+            colorVibrance = 0.45f
+        )
+        val colorSpec = ReshadeGlslCompiler.compileFreestyleFragmentShader(colorOnly, externalOes = false)
+        assertEquals(1, colorSpec.activePassCount)
+        assertTrue("Color module must be emitted", colorSpec.fragmentSource.contains("uColorParams"))
+        assertFalse("Disabled Painterly must be stripped", colorSpec.fragmentSource.contains("uPainterlyParams"))
+        assertFalse("Disabled DoF must be stripped", colorSpec.fragmentSource.contains("uDofParams"))
+        assertFalse("Disabled OldFilm must be stripped", colorSpec.fragmentSource.contains("uOldFilm1"))
+        assertFalse("Disabled Sharpen must be stripped", colorSpec.fragmentSource.contains("uSharpenParams"))
+
+        val sharpenAndColor = colorOnly.copy(sharpenEnabled = true, sharpenAmount = 0.7f)
+        val multiSpec = ReshadeGlslCompiler.compileFreestyleFragmentShader(sharpenAndColor, externalOes = false)
+        assertEquals(2, multiSpec.activePassCount)
+        assertTrue(multiSpec.fragmentSource.contains("uSharpenParams"))
+        assertTrue(multiSpec.fragmentSource.contains("uColorParams"))
+        assertFalse(multiSpec.cacheKey == colorSpec.cacheKey)
+    }
+
+    @Test
+    fun `reshade glsl compiler honors exact sequential technique order and performance mode constant folding`() {
+        val basePreset = ReshadePreset(
+            id = "order_test",
+            name = "Order.ini",
+            orderedEffects = listOf("cas", "vibrance", "ascii"),
+            enabledEffects = listOf("cas", "vibrance"),
+            params = mapOf(
+                "cas" to mapOf("contrast" to 0.42f, "sharpening" to 0.88f),
+                "vibrance" to mapOf("vibrance" to 0.37f)
+            )
+        )
+
+        val configState = ReshadeState(
+            activePresetId = basePreset.id,
+            presets = listOf(basePreset),
+            performanceMode = false
+        )
+        val configCompiled = ReshadeGlslCompiler.compileReshadeFragmentShader(configState, externalOes = false)
+        assertEquals(listOf("CAS [CAS.fx]", "Vibrance [Vibrance.fx]"), configCompiled.activeTechniques)
+        assertEquals(2, configCompiled.activePassCount)
+        assertFalse(configCompiled.isPerformanceMode)
+        assertTrue("Config mode uses live uniforms", configCompiled.fragmentSource.contains("uniform float u_rs_cas_sharpening;"))
+        assertTrue("Config mode uses live uniforms", configCompiled.fragmentSource.contains("uniform float u_rs_vibrance_vibrance;"))
+        assertFalse("Unchecked ASCII.fx must not be compiled", configCompiled.fragmentSource.contains("ASCII.fx"))
+        val casIdx = configCompiled.fragmentSource.indexOf("// === Pass: CAS [CAS.fx] ===")
+        val vibIdx = configCompiled.fragmentSource.indexOf("// === Pass: Vibrance [Vibrance.fx] ===")
+        assertTrue("CAS must execute before Vibrance", casIdx in 0 until vibIdx)
+
+        // Move Vibrance above CAS and verify execution order reverses
+        val reorderedPreset = basePreset.withMoveEffect("vibrance", -1)
+        val reorderedState = configState.copy(presets = listOf(reorderedPreset))
+        val reorderedCompiled = ReshadeGlslCompiler.compileReshadeFragmentShader(reorderedState, externalOes = false)
+        val casIdx2 = reorderedCompiled.fragmentSource.indexOf("// === Pass: CAS [CAS.fx] ===")
+        val vibIdx2 = reorderedCompiled.fragmentSource.indexOf("// === Pass: Vibrance [Vibrance.fx] ===")
+        assertTrue("Vibrance must now execute before CAS", vibIdx2 in 0 until casIdx2)
+        assertFalse("Reordered pipeline must generate a distinct shader cache key", reorderedCompiled.cacheKey == configCompiled.cacheKey)
+
+        // Performance Mode constant-folds parameters into GLSL literals and omits u_rs_* uniforms
+        val perfState = configState.copy(performanceMode = true)
+        val perfCompiled = ReshadeGlslCompiler.compileReshadeFragmentShader(perfState, externalOes = false)
+        assertTrue(perfCompiled.isPerformanceMode)
+        assertFalse("Performance mode must strip u_rs_* uniforms", perfCompiled.fragmentSource.contains("uniform float u_rs_"))
+        assertTrue("Performance mode must fold sharpening literal", perfCompiled.fragmentSource.contains("0.88000"))
+        assertTrue("Performance mode must fold vibrance literal", perfCompiled.fragmentSource.contains("0.37000"))
+        assertFalse("Performance mode cache key must differ from config mode", perfCompiled.cacheKey == configCompiled.cacheKey)
+    }
+
+    @Test
+    fun `reshade ini codec round trips presets and webgl injector builds valid shader bootstrap`() {
+        val original = ReshadePreset(
+            id = "preset_custom_ini",
+            name = "MyCustom.ini",
+            orderedEffects = listOf("ascii", "cas", "vignette"),
+            enabledEffects = listOf("ascii", "vignette"),
+            params = mapOf(
+                "ascii" to mapOf(
+                    "spacing" to 2f,
+                    "font_size" to 1f,
+                    "color_mode" to 2f,
+                    "color_r" to 0.25f,
+                    "color_g" to 1.0f,
+                    "color_b" to 0.5f
+                ),
+                "vignette" to mapOf("amount" to 0.45f, "radius" to 1.10f)
+            ),
+            globalPreprocessorDefs = mapOf(
+                "RESHADE_DEPTH_INPUT_IS_REVERSED" to "0",
+                "CUSTOM_DEFINE" to "1"
+            )
+        )
+
+        val iniText = ReshadeIniCodec.exportIni(original)
+        assertTrue(iniText.contains("Techniques=ASCII@ASCII.fx,Vignette@Vignette.fx"))
+        assertTrue(iniText.contains("[ASCII.fx]"))
+        assertTrue(iniText.contains("[Vignette.fx]"))
+        assertTrue(iniText.contains("CUSTOM_DEFINE=1"))
+
+        val imported = ReshadeIniCodec.importIni(iniText, "MyCustom.ini").getOrThrow()
+        assertEquals(listOf("ascii", "vignette"), imported.enabledEffects)
+        assertEquals(2f, imported.paramValue(ReshadeTechniqueSpec.ASCII, "spacing"), 0.001f)
+        assertEquals(1f, imported.paramValue(ReshadeTechniqueSpec.ASCII, "font_size"), 0.001f)
+        assertEquals(0.45f, imported.paramValue(ReshadeTechniqueSpec.VIGNETTE, "amount"), 0.001f)
+        assertEquals("1", imported.globalPreprocessorDefs["CUSTOM_DEFINE"])
+
+        // WebGL ReShade script injection
+        val activeState = ReshadeState(activePresetId = imported.id, presets = listOf(imported), performanceMode = false)
+        val activeJs = BetterGfnScriptEngine.buildReshadeWebGlScript(
+            reshade = activeState,
+            stretchToFill = true,
+            enableFilters = true
+        )
+        assertTrue(activeJs.contains("xenos-reshade-gl-canvas"))
+        assertTrue(activeJs.contains("requestVideoFrameCallback"))
+        assertTrue(activeJs.contains("reportReshadePerf"))
+        assertTrue(activeJs.contains("u_rs_ascii_spacing"))
+
+        val offJs = BetterGfnScriptEngine.buildReshadeWebGlScript(
+            reshade = activeState,
+            stretchToFill = false,
+            enableFilters = false
+        )
+        assertTrue(offJs.contains("__xenosReshade.stop"))
+
+        // Moshi serialization round-trip for GameFilterState in ReShade mode
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+        val adapter = moshi.adapter(GameFilterState::class.java)
+        val fullState = GameFilterState.default().copy(
+            engineMode = FilterEngineMode.RESHADE,
+            reshade = activeState.copy(performanceMode = true, resolutionScale = 0.85f)
+        )
+        assertTrue(fullState.isReshadeMode)
+        assertTrue(fullState.isEnabled)
+        val restored = adapter.fromJson(adapter.toJson(fullState))
+        assertEquals(fullState, restored)
+
+        // GameFilterBridge engine switch & reload nonce
+        val prevNonce = GameFilterBridge.reshadeReloadNonce.value
+        GameFilterBridge.setEngineMode(FilterEngineMode.RESHADE)
+        assertEquals(FilterEngineMode.RESHADE, GameFilterBridge.liveFilterState.value.engineMode)
+        GameFilterBridge.triggerReshadeReload()
+        assertEquals(prevNonce + 1, GameFilterBridge.reshadeReloadNonce.value)
+        GameFilterBridge.syncFromPersisted(GameFilterState.default())
+    }
+
+    @Test
+    fun `real desktop nexus mods reshade ini imports aliases comma vectors and reports skipped pc shaders`() {
+        val realDesktopIni = """
+            [GENERAL]
+            PerformanceMode=1
+            PreprocessorDefinitions=RESHADE_DEPTH_INPUT_IS_REVERSED=0,CUSTOM_FLAG=42
+            Techniques=SMAA@SMAA.fx,ContrastAdaptiveSharpen@CAS.fx,MagicBloom@MagicBloom.fx,FakeHDR@FakeHDR.fx,LiftGammaGain@LiftGammaGain.fx,Vibrance@Vibrance.fx,Colourfulness@Colourfulness.fx,Vignette@Vignette.fx,ChromaticAberration@ChromaticAberration.fx,qUINT_RTGI@qUINT_rtgi.fx
+            TechniqueSorting=SMAA@SMAA.fx,ContrastAdaptiveSharpen@CAS.fx,MagicBloom@MagicBloom.fx,FakeHDR@FakeHDR.fx,LiftGammaGain@LiftGammaGain.fx,Vibrance@Vibrance.fx,Colourfulness@Colourfulness.fx,Vignette@Vignette.fx,ChromaticAberration@ChromaticAberration.fx
+
+            [CAS.fx]
+            Contrast=0.250000
+            Sharpening=0.720000
+
+            [MagicBloom.fx]
+            fBloom_Intensity=0.650000
+            fBloom_Threshold=0.550000
+
+            [FakeHDR.fx]
+            HDRPower=1.420000
+            radius1=0.820000
+            radius2=1.950000
+
+            [LiftGammaGain.fx]
+            RGB_Lift=0.980000,1.000000,1.030000
+            RGB_Gamma=0.940000,0.960000,1.010000
+            RGB_Gain=1.060000,1.040000,1.000000
+
+            [Vibrance.fx]
+            Vibrance=0.330000
+            VibranceRGBBalance=1.050000,0.950000,1.100000
+
+            [Colourfulness.fx]
+            colourfulness=0.550000
+            lim_luma=0.750000
+
+            [Vignette.fx]
+            Amount=-0.450000
+            Radius=1.250000
+            Slope=2.500000
+
+            [ChromaticAberration.fx]
+            Shift=0.005000,-0.002500
+            Strength=0.400000
+        """.trimIndent()
+
+        val report = ReshadeIniCodec.importIniWithReport(realDesktopIni, "Cyberpunk_Realistic.ini").getOrThrow()
+        assertEquals("Cyberpunk_Realistic.ini", report.preset.name)
+        assertEquals(true, report.parsedPerformanceMode)
+        assertEquals("42", report.preset.globalPreprocessorDefs["CUSTOM_FLAG"])
+
+        // Direct + alias matches preserve order and skip PC-only RTGI cleanly
+        assertTrue(report.preset.isEnabled("fxaa")) // SMAA -> FXAA alias
+        assertTrue(report.preset.isEnabled("cas")) // ContrastAdaptiveSharpen -> CAS
+        assertTrue(report.preset.isEnabled("bloom")) // MagicBloom -> qUINT_bloom alias
+        assertTrue(report.preset.isEnabled("colourfulness"))
+        assertTrue(report.aliasMapped.any { it.first.contains("SMAA") && it.second == "FXAA.fx" })
+        assertTrue(report.aliasMapped.any { it.first.contains("MagicBloom") && it.second == "qUINT_bloom.fx" })
+        assertEquals(listOf("qUINT_RTGI@qUINT_rtgi.fx"), report.unsupportedSkipped)
+
+        // Verify multi-component vector & desktop parameter conversions
+        val p = report.preset
+        assertEquals(0.72f, p.paramValue(ReshadeTechniqueSpec.CAS, "sharpening"), 0.001f)
+        assertEquals(0.65f, p.paramValue(ReshadeTechniqueSpec.BLOOM, "intensity"), 0.001f)
+        assertEquals(1.42f, p.paramValue(ReshadeTechniqueSpec.FAKE_HDR, "power"), 0.001f)
+        assertEquals(0.98f, p.paramValue(ReshadeTechniqueSpec.LIFT_GAMMA_GAIN, "lift_r"), 0.001f)
+        assertEquals(1.03f, p.paramValue(ReshadeTechniqueSpec.LIFT_GAMMA_GAIN, "lift_b"), 0.001f)
+        assertEquals(1.06f, p.paramValue(ReshadeTechniqueSpec.LIFT_GAMMA_GAIN, "gain_r"), 0.001f)
+        assertEquals(0.33f, p.paramValue(ReshadeTechniqueSpec.VIBRANCE, "vibrance"), 0.001f)
+        assertEquals(1.10f, p.paramValue(ReshadeTechniqueSpec.VIBRANCE, "b_bal"), 0.001f)
+        assertEquals(0.55f, p.paramValue(ReshadeTechniqueSpec.COLOURFULNESS, "colourfulness"), 0.001f)
+        // SweetFX negative Amount (-0.45) flips to positive darkening (0.45)
+        assertEquals(0.45f, p.paramValue(ReshadeTechniqueSpec.VIGNETTE, "amount"), 0.001f)
+        // Normalized CA Shift (0.005, -0.0025) scales to pixels (2.0, -1.0)
+        assertEquals(2.0f, p.paramValue(ReshadeTechniqueSpec.CHROMATIC_ABERRATION, "shift_x"), 0.01f)
+        assertEquals(-1.0f, p.paramValue(ReshadeTechniqueSpec.CHROMATIC_ABERRATION, "shift_y"), 0.01f)
+
+        // Exporting produces genuine PC ReShade [GENERAL] format and round-trips cleanly
+        val exported = ReshadeIniCodec.exportIni(p)
+        assertTrue(exported.contains("[GENERAL]"))
+        assertTrue(exported.contains("RGB_Lift=0.980000,1.000000,1.030000"))
+        assertTrue(exported.contains("HDRPower=1.420000"))
+        assertTrue(exported.contains("Amount=-0.450000"))
+
+        val reimported = ReshadeIniCodec.importIni(exported, "RoundTrip.ini").getOrThrow()
+        assertEquals(0.98f, reimported.paramValue(ReshadeTechniqueSpec.LIFT_GAMMA_GAIN, "lift_r"), 0.001f)
+        assertEquals(0.45f, reimported.paramValue(ReshadeTechniqueSpec.VIGNETTE, "amount"), 0.001f)
+        assertEquals(1.42f, reimported.paramValue(ReshadeTechniqueSpec.FAKE_HDR, "power"), 0.001f)
+    }
+
+    @Test
+    fun `reshade global bypass split screen compare new shaders and preset cycling work cleanly`() {
+        val customPreset = ReshadePreset(
+            id = "preset_fx5",
+            name = "Cinema.ini",
+            enabledEffects = listOf("colourfulness", "monochrome", "sepia", "border", "splitscreen")
+        )
+        val baseState = ReshadeState(
+            activePresetId = customPreset.id,
+            presets = listOf(customPreset, ReshadePreset(id = "preset_second", name = "Second.ini")),
+            effectsEnabled = true,
+            splitCompareEnabled = true,
+            splitComparePosition = 0.42f,
+            splitCompareMode = 2,
+            showClockHud = true,
+            hudCorner = ReshadeHudCorner.TOP_LEFT,
+            uiStyle = ReshadeUiStyle.SOLARIZED_DARK,
+            presetTransitionMs = 500
+        )
+
+        // All 5 new shaders + global Before/After split-screen emit cleanly
+        val compiled = ReshadeGlslCompiler.compileReshadeFragmentShader(baseState, externalOes = false)
+        assertEquals(5, compiled.activePassCount)
+        assertTrue(compiled.fragmentSource.contains("Colourfulness.fx"))
+        assertTrue(compiled.fragmentSource.contains("Monochrome.fx"))
+        assertTrue(compiled.fragmentSource.contains("Sepia.fx"))
+        assertTrue(compiled.fragmentSource.contains("Border.fx"))
+        assertTrue(compiled.fragmentSource.contains("Splitscreen.fx"))
+        assertTrue(compiled.fragmentSource.contains("vec3 rsOrig = col;"))
+        assertTrue(compiled.fragmentSource.contains("uniform float u_rs_split_pos;"))
+
+        val stateUniforms = ReshadeGlslCompiler.collectReshadeStateUniformValues(baseState.copy(performanceMode = true))
+        assertEquals(0.42f, stateUniforms["u_rs_split_pos"]!!, 0.001f)
+        assertEquals(2f, stateUniforms["u_rs_split_mode"]!!, 0.001f)
+
+        // Global Effects Bypass compiles zero-cost passthrough while keeping enabledEffects intact
+        val bypassed = baseState.copy(effectsEnabled = false)
+        assertFalse(bypassed.hasActiveTechniques)
+        val passSpec = ReshadeGlslCompiler.compileReshadeFragmentShader(bypassed, externalOes = false)
+        assertEquals(0, passSpec.activePassCount)
+        assertFalse(passSpec.fragmentSource.contains("Colourfulness.fx"))
+
+        // Preset cycling, rename, and Moshi round-trip
+        val cycled = baseState.withCyclePreset(+1)
+        assertEquals("preset_second", cycled.activePresetId)
+        val cycledBack = cycled.withCyclePreset(-1)
+        assertEquals("preset_fx5", cycledBack.activePresetId)
+
+        val renamed = baseState.withRenamedActivePreset("Noir_Custom")
+        assertEquals("Noir_Custom.ini", renamed.activePreset.name)
+
+        val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
+        val adapter = moshi.adapter(ReshadeState::class.java)
+        val restored = adapter.fromJson(adapter.toJson(renamed))
+        assertEquals(renamed, restored)
+    }
+
+    @Test
+    fun `filter and reshade workshop enforces mandatory preview screenshots and round trips payloads`() {
+        // Empty, tiny, or >3 preview image lists are rejected client-side
+        assertTrue(com.example.cloud.FilterWorkshopRepository.validatePreviewImages(emptyList()).isFailure)
+        assertTrue(com.example.cloud.FilterWorkshopRepository.validatePreviewImages(listOf("too_short")).isFailure)
+        val validImgA = "A".repeat(256)
+        val validImgB = "B".repeat(256)
+        assertTrue(
+            com.example.cloud.FilterWorkshopRepository.validatePreviewImages(
+                listOf(validImgA, validImgB, validImgA, validImgB)
+            ).isFailure
+        )
+        val okImages = com.example.cloud.FilterWorkshopRepository.validatePreviewImages(
+            listOf(validImgA, validImgB)
+        ).getOrThrow()
+        assertEquals(2, okImages.size)
+
+        // ReShade .ini payload encode/decode & effect tags extraction
+        val reshadePreset = ReshadeState.defaultPresets().first()
+        val reshadePayload = com.example.cloud.FilterWorkshopRepository.encodeReshadePayload(reshadePreset)
+        val reshadeTags = com.example.cloud.FilterWorkshopRepository.extractReshadeEffectTags(reshadePreset)
+        assertTrue(reshadeTags.contains("CAS.fx"))
+        assertTrue(reshadeTags.contains("Curves.fx"))
+
+        val createMap = com.example.cloud.FilterWorkshopRepository.buildCreatePayload(
+            ownerId = "uid_shader_1",
+            authorName = "ShaderPro",
+            authorAvatarBase64 = null,
+            name = "Crisp Competitive",
+            gameTitle = "Fortnite",
+            description = "Sharp edges with boosted vibrance",
+            engineMode = FilterEngineMode.RESHADE,
+            presetPayload = reshadePayload,
+            effectTags = reshadeTags,
+            previewImagesBase64 = okImages
+        )
+        val expectedCreateKeys = setOf(
+            "ownerId", "authorName", "name", "gameTitle", "description",
+            "engineMode", "presetPayload", "effectTags", "previewImagesBase64",
+            "published", "likesCount", "downloadsCount", "createdAt", "updatedAt"
+        )
+        assertEquals(expectedCreateKeys, createMap.keys)
+
+        val restoredItem = com.example.cloud.FilterWorkshopRepository.fromDocumentMap("fp_test_1", createMap)
+        assertNotNull(restoredItem)
+        assertEquals(2, restoredItem!!.previewImagesBase64.size)
+        assertEquals(FilterEngineMode.RESHADE, restoredItem.engineMode)
+        val decodedReshade = com.example.cloud.FilterWorkshopRepository.decodeReshadePreset(restoredItem).getOrThrow()
+        assertTrue(decodedReshade.enabledEffects.contains("cas"))
+
+        // Document missing previewImagesBase64 is rejected during deserialization
+        val brokenMap = createMap.toMutableMap().apply { put("previewImagesBase64", emptyList<String>()) }
+        assertEquals(null, com.example.cloud.FilterWorkshopRepository.fromDocumentMap("fp_broken", brokenMap))
+
+        // GeForce Freestyle payload encode/decode & update payload key whitelist check
+        val freestyle = GameFilterStyle(
+            slot = 1,
+            name = "Vivid HDR",
+            sharpenPlusEnabled = true,
+            sharpenPlusIntensity = 0.65f,
+            detailsEnabled = true,
+            colorEnabled = true,
+            colorVibrance = 0.40f
+        )
+        val fsTags = com.example.cloud.FilterWorkshopRepository.extractFreestyleEffectTags(freestyle)
+        assertTrue(fsTags.contains("Sharpen+"))
+        assertTrue(fsTags.contains("Details HDR"))
+        val fsPayload = com.example.cloud.FilterWorkshopRepository.encodeFreestylePayload(freestyle)
+        val updateMap = com.example.cloud.FilterWorkshopRepository.buildUpdatePayload(
+            authorName = "ShaderPro",
+            authorAvatarBase64 = null,
+            name = "Vivid HDR v2",
+            gameTitle = "Cyberpunk 2077",
+            description = "Updated clarity",
+            engineMode = FilterEngineMode.GEFORCE_FREESTYLE,
+            presetPayload = fsPayload,
+            effectTags = fsTags,
+            previewImagesBase64 = listOf(validImgA)
+        )
+        assertFalse("Update payload must not touch ownerId", "ownerId" in updateMap)
+        assertFalse("Update payload must not touch createdAt", "createdAt" in updateMap)
+        assertFalse("Update payload must not touch likesCount", "likesCount" in updateMap)
+        assertFalse("Update payload must not touch downloadsCount", "downloadsCount" in updateMap)
+    }
+
+    @Test
+    fun `tutorial auto-popup triggers on first open after update and suppresses until next version`() {
+        val v4Effective = com.example.ui.components.TutorialGuideConfig.effectiveTutorialVersion(4)
+        val v5Effective = com.example.ui.components.TutorialGuideConfig.effectiveTutorialVersion(5)
+        assertTrue("Effective version must grow on app updates", v5Effective > v4Effective)
+
+        // Do not show before preferences finish loading or before onboarding completes
+        assertFalse(
+            com.example.ui.components.TutorialGuideConfig.shouldAutoShowTutorial(
+                hasLoadedSettings = false,
+                hasCompletedOnboarding = true,
+                lastSeenTutorialVersionCode = 0,
+                appVersionCode = 4
+            )
+        )
+        assertFalse(
+            com.example.ui.components.TutorialGuideConfig.shouldAutoShowTutorial(
+                hasLoadedSettings = true,
+                hasCompletedOnboarding = false,
+                lastSeenTutorialVersionCode = 0,
+                appVersionCode = 4
+            )
+        )
+
+        // First open after update (existing user has 0) -> auto-shows
+        assertTrue(
+            com.example.ui.components.TutorialGuideConfig.shouldAutoShowTutorial(
+                hasLoadedSettings = true,
+                hasCompletedOnboarding = true,
+                lastSeenTutorialVersionCode = 0,
+                appVersionCode = 4
+            )
+        )
+
+        // After user finishes/skips v4 tutorial -> does not auto-show again on restart
+        assertFalse(
+            com.example.ui.components.TutorialGuideConfig.shouldAutoShowTutorial(
+                hasLoadedSettings = true,
+                hasCompletedOnboarding = true,
+                lastSeenTutorialVersionCode = v4Effective,
+                appVersionCode = 4
+            )
+        )
+
+        // After future update to v5 -> auto-shows once again
+        assertTrue(
+            com.example.ui.components.TutorialGuideConfig.shouldAutoShowTutorial(
+                hasLoadedSettings = true,
+                hasCompletedOnboarding = true,
+                lastSeenTutorialVersionCode = v4Effective,
+                appVersionCode = 5
+            )
+        )
+    }
+
+    @Test
+    fun `tutorial steps cover main menu button features HUD editor game filters ReShade and workshop`() {
+        val steps = com.example.ui.components.TutorialGuideSteps.all
+        assertTrue("Tutorial should have at least 5 guided chapters", steps.size >= 5)
+        assertEquals(steps.size, steps.map { it.id }.toSet().size)
+
+        steps.forEach { step ->
+            assertTrue("Step ${step.id} must have title", step.title.isNotBlank())
+            assertTrue("Step ${step.id} must have summary", step.summary.isNotBlank())
+            assertTrue("Step ${step.id} must have feature cards", step.features.isNotEmpty())
+            assertTrue("Step ${step.id} must have proTip", step.proTip.isNotBlank())
+        }
+
+        val allText = steps.joinToString("\n") { s ->
+            s.title + " " + s.summary + " " + s.features.joinToString(" ") { it.title + " " + it.description }
+        }
+        assertTrue("Must explain button modes like Toggle/Turbo/Combo/Layer", allText.contains("Toggle") && allText.contains("Turbo") && allText.contains("Layer"))
+        assertTrue("Must explain Touch Cam Area", allText.contains("Touch Cam Area"))
+        assertTrue("Must explain Game Filter & ReShade FX", allText.contains("Freestyle") && allText.contains("ReShade"))
+
+        // Verify live interactive spotlight steps specify real UI target IDs
+        val spotlightSteps = steps.filter { it.id != com.example.ui.components.TutorialGuideSteps.ID_WORKSHOP_FINISH }
+        assertTrue(
+            "Every guided action step must declare at least one live UI target ID",
+            spotlightSteps.all { it.targetIds.isNotEmpty() && it.tapInstruction.isNotBlank() }
+        )
+
+        // Verify TutorialSpotlightRegistry resolves first visible target and falls back cleanly
+        val registry = com.example.ui.components.TutorialSpotlightRegistry()
+        registry.register("offscreen_btn", androidx.compose.ui.geometry.Rect(-200f, -100f, -20f, -10f))
+        registry.register("visible_fallback", androidx.compose.ui.geometry.Rect(300f, 20f, 440f, 120f))
+        val resolved = registry.resolveFirstVisible(
+            candidateIds = listOf("missing_btn", "offscreen_btn", "visible_fallback"),
+            rootWidth = 1080f,
+            rootHeight = 1920f
+        )
+        assertNotNull(resolved)
+        assertEquals("visible_fallback", resolved!!.first)
+
+        // Verify coach card docks opposite the highlighted target so it never covers the button
+        assertEquals(
+            androidx.compose.ui.Alignment.BottomCenter,
+            com.example.ui.components.TutorialSpotlightLayout.chooseCardAlignment(
+                targetRect = androidx.compose.ui.geometry.Rect(400f, 20f, 540f, 120f),
+                rootHeight = 1000f
+            )
+        )
+        assertEquals(
+            androidx.compose.ui.Alignment.TopCenter,
+            com.example.ui.components.TutorialSpotlightLayout.chooseCardAlignment(
+                targetRect = androidx.compose.ui.geometry.Rect(400f, 840f, 540f, 960f),
+                rootHeight = 1000f
+            )
+        )
+
+        // Verify monotonic event consumption & clearEvent() prevent stale event re-triggering
+        registry.notifyEvent(com.example.ui.components.TutorialEvent.EDITOR_TOP_DRAWER_OPENED)
+        val firstSeq = registry.lastEvent!!.seq
+        registry.notifyEvent(com.example.ui.components.TutorialEvent.EDITOR_INSPECTOR_OPENED)
+        assertTrue(registry.lastEvent!!.seq > firstSeq)
+        registry.clearEvent()
+        assertEquals(null, registry.lastEvent)
+
+        // Verify Back navigation from Filters -> Editor does NOT bounce right back to Filters
+        assertEquals(
+            null,
+            com.example.ui.components.TutorialSpotlightLayout.nextStepIdOnRouteTransition(
+                currentStepId = com.example.ui.components.TutorialGuideSteps.ID_EDITOR_LAYERS_AND_TEST,
+                previousRoute = "filters",
+                currentRoute = "filters"
+            )
+        )
+        // Exiting the editor to another screen DOES advance cleanly to Game Filters
+        assertEquals(
+            com.example.ui.components.TutorialGuideSteps.ID_FILTERS_ENGINE_GUIDE,
+            com.example.ui.components.TutorialSpotlightLayout.nextStepIdOnRouteTransition(
+                currentStepId = com.example.ui.components.TutorialGuideSteps.ID_EDITOR_LAYERS_AND_TEST,
+                previousRoute = "editor/prof_1",
+                currentRoute = "profiles"
+            )
+        )
+    }
+
+    @Test
+    fun `full layout editor tutorial explains every editor tool control type trigger mode and advanced feature`() {
+        val steps = com.example.ui.components.TutorialGuideSteps.all
+        assertEquals("Expected 12 comprehensive tutorial chapters", 12, steps.size)
+        assertEquals(7, com.example.ui.components.TutorialGuideSteps.editorStepIds.size)
+
+        val editorText = steps
+            .filter { it.id in com.example.ui.components.TutorialGuideSteps.editorStepIds }
+            .joinToString("\n") { s ->
+                s.title + " " + s.summary + " " + s.features.joinToString(" ") { it.title + " " + it.description }
+            }
+
+        val requiredLayoutEditorTopics = listOf(
+            "Undo",
+            "Hide UI",
+            "Shoulder Paddle",
+            "WASD",
+            "Touch Cam Area",
+            "Cancel Aim",
+            "Radial Wheel",
+            "Screen Mirror",
+            "Multi-Layer",
+            "Snap Grid",
+            "Hitbox",
+            "Button Theme",
+            "Screenshot",
+            "Fine-Nudge",
+            "Horizontal Mirror",
+            "Turbo",
+            "Aim → Fire",
+            "PNG",
+            "Drag-to-Aim",
+            "Edge-Turn",
+            "Freehand"
+        )
+        requiredLayoutEditorTopics.forEach { topic ->
+            assertTrue("Layout Editor tutorial must explain '$topic'", editorText.contains(topic, ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun `reward campaign calendar eligibility season reset tutorial version and payload builders work cleanly`() {
+        val config = com.example.model.RewardCampaignConfig(
+            calendarEnabled = true,
+            calendarTitle = "Winter Check-In",
+            campaignVersion = 2,
+            calendarDays = listOf(
+                com.example.model.LoginCalendarDayReward(1, "Day 1", "Welcome", "item_gold_frame", 100),
+                com.example.model.LoginCalendarDayReward(2, "Day 2", "Boost", "", 250),
+                com.example.model.LoginCalendarDayReward(3, "Day 3", "Grand", "item_banner_pro", 500)
+            ),
+            tutorialRewardEnabled = true,
+            tutorialRewardVersion = 2,
+            tutorialRewardTitle = "Tutorial Graduate",
+            tutorialCosmeticItemId = "item_tut_badge",
+            tutorialBonusPoints = 400
+        )
+
+        assertEquals(
+            listOf("item_gold_frame", "item_banner_pro", "item_tut_badge"),
+            config.computeAllowedCosmeticIds()
+        )
+
+        val oldSeasonState = com.example.model.UserRewardClaimState(
+            userId = "u1",
+            campaignVersion = 1,
+            claimedDays = listOf(1, 2, 3),
+            lastClaimDateKey = "2026-12-18",
+            tutorialRewardClaimed = true,
+            tutorialRewardClaimedVersion = 1,
+            totalRewardPoints = 850
+        )
+        assertTrue(config.effectiveClaimedDays(oldSeasonState).isEmpty())
+        assertTrue(config.canClaimToday(oldSeasonState, "2026-12-18"))
+        assertEquals(1, config.nextClaimableDay(oldSeasonState)?.dayNumber)
+        assertTrue("Bumped tutorial reward version should allow re-claim", config.canClaimTutorialReward(oldSeasonState))
+
+        val claimedDay1State = oldSeasonState.copy(
+            campaignVersion = 2,
+            claimedDays = listOf(1),
+            lastClaimDateKey = "2026-12-18",
+            tutorialRewardClaimed = true,
+            tutorialRewardClaimedVersion = 2
+        )
+        assertFalse(config.canClaimToday(claimedDay1State, "2026-12-18"))
+        assertTrue(config.canClaimToday(claimedDay1State, "2026-12-19"))
+        assertEquals(2, config.nextClaimableDay(claimedDay1State)?.dayNumber)
+        assertFalse(config.canClaimTutorialReward(claimedDay1State))
+
+        val createMap = com.example.cloud.RewardCampaignRepository.buildCampaignCreateMap(
+            config = config,
+            adminUid = "admin_1",
+            nowToken = "TS"
+        )
+        assertTrue(createMap.containsKey("allowedRewardCosmeticIds"))
+        assertTrue(createMap.containsKey("createdAt"))
+        assertTrue(createMap.containsKey("updatedAt"))
+        val parsed = com.example.cloud.RewardCampaignRepository.fromCampaignMap("default", createMap)
+        assertEquals("Winter Check-In", parsed.calendarTitle)
+        assertEquals(3, parsed.calendarDays.size)
+        assertEquals("item_tut_badge", parsed.tutorialCosmeticItemId)
+    }
 }
+
 
 
 

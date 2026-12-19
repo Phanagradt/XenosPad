@@ -1081,6 +1081,233 @@ test("Friends System & Direct Chat: enforce mutual request consent, block non-fr
   );
 });
 
+test("Filter & ReShade Preset Workshop: enforce mandatory preview image(s), owner update, counter deltas, and access control", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+  const fakePreviewBase64 = "A".repeat(256);
+
+  const validPreset = {
+    ownerId: ALICE_UID,
+    authorName: "AliceShader",
+    name: "Crisp Competitive HDR",
+    gameTitle: "Cyberpunk 2077",
+    description: "Clean AMD CAS sharpening with subtle HDR lift and vibrance.",
+    engineMode: "RESHADE",
+    presetPayload: "Techniques=CAS@CAS.fx,Vibrance@Vibrance.fx\n[CAS.fx]\nSharpening=0.85\n",
+    effectTags: ["CAS.fx", "Vibrance.fx"],
+    previewImagesBase64: [fakePreviewBase64],
+    published: true,
+    likesCount: 0,
+    downloadsCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("filter_presets").doc("fp_1").set(validPreset));
+  await assertFails(unauthDb.collection("filter_presets").doc("fp_1").get());
+
+  // Missing or empty previewImagesBase64 MUST be denied
+  await assertFails(
+    aliceDb.collection("filter_presets").doc("fp_no_img").set({
+      ...validPreset,
+      previewImagesBase64: [],
+    })
+  );
+  // Too short / fake tiny preview image MUST be denied
+  await assertFails(
+    aliceDb.collection("filter_presets").doc("fp_tiny_img").set({
+      ...validPreset,
+      previewImagesBase64: ["tiny"],
+    })
+  );
+  // More than 3 preview images MUST be denied
+  await assertFails(
+    aliceDb.collection("filter_presets").doc("fp_too_many").set({
+      ...validPreset,
+      previewImagesBase64: [fakePreviewBase64, fakePreviewBase64, fakePreviewBase64, fakePreviewBase64],
+    })
+  );
+  // Invalid engineMode MUST be denied
+  await assertFails(
+    aliceDb.collection("filter_presets").doc("fp_bad_engine").set({
+      ...validPreset,
+      engineMode: "UNKNOWN_ENGINE",
+    })
+  );
+
+  // Valid upload with 1 preview image succeeds
+  await assertSucceeds(aliceDb.collection("filter_presets").doc("fp_1").set(validPreset));
+
+  // Bob can list published presets up to limit 50, denied above 50
+  await assertSucceeds(bobDb.collection("filter_presets").where("published", "==", true).limit(40).get());
+  await assertFails(bobDb.collection("filter_presets").where("published", "==", true).limit(80).get());
+
+  // Owner can update preset payload and add a 2nd preview image, but cannot remove all preview images
+  await assertSucceeds(
+    aliceDb.collection("filter_presets").doc("fp_1").update({
+      name: "Crisp Competitive HDR v2",
+      previewImagesBase64: [fakePreviewBase64, "B".repeat(256)],
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("filter_presets").doc("fp_1").update({
+      previewImagesBase64: [],
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Bob can like (+1), download (+1), and unlike (-1), but cannot tamper with payload or jump counters
+  await assertSucceeds(
+    bobDb.collection("filter_presets").doc("fp_1").collection("likes").doc(BOB_UID).set({
+      userId: BOB_UID,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("filter_presets").doc("fp_1").update({ likesCount: 1 }));
+  await assertSucceeds(bobDb.collection("filter_presets").doc("fp_1").update({ downloadsCount: 1 }));
+  await assertFails(bobDb.collection("filter_presets").doc("fp_1").update({ likesCount: 10 }));
+  await assertFails(
+    bobDb.collection("filter_presets").doc("fp_1").update({
+      name: "Hijacked",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Bob cannot delete Alice's preset; Alice can delete her own
+  await assertFails(bobDb.collection("filter_presets").doc("fp_1").delete());
+  await assertSucceeds(aliceDb.collection("filter_presets").doc("fp_1").delete());
+});
+
+test("Admin reward_campaigns, user reward_claims, and EXCLUSIVE reward cosmetic unlocks enforce zero-trust rules", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const adminUid = "admin_primary_uid";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "november112561@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const now = new Date(Date.now() - 1500);
+
+  const makeExclusiveItem = (name) => ({
+    name,
+    description: "Rare exclusive cosmetic",
+    type: "FRAME",
+    availability: "EXCLUSIVE",
+    primaryColorHex: 0xFFD4AF37,
+    secondaryColorHex: 0xFFFFD54F,
+    textColorHex: 0xFFFFFFFF,
+    borderWidthDp: 3.5,
+    tagText: "",
+    iconPreset: "VERIFIED",
+    createdByUid: adminUid,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await assertSucceeds(adminDb.collection("cosmetic_items").doc("item_reward_excl").set(makeExclusiveItem("Calendar Gold Frame")));
+  await assertSucceeds(adminDb.collection("cosmetic_items").doc("item_secret_excl").set(makeExclusiveItem("Secret Admin Frame")));
+
+  const validCampaign = {
+    calendarEnabled: true,
+    calendarTitle: "Season 1 Login Rewards",
+    calendarDescription: "Claim bonus points and exclusive cosmetics each day!",
+    campaignVersion: 1,
+    calendarDays: [
+      { dayNumber: 1, title: "Day 1 Welcome", rewardNote: "First check-in", cosmeticItemId: "item_reward_excl", bonusPoints: 150 },
+      { dayNumber: 2, title: "Day 2 Boost", rewardNote: "Keep going", cosmeticItemId: "", bonusPoints: 250 },
+    ],
+    tutorialRewardEnabled: true,
+    tutorialRewardVersion: 1,
+    tutorialRewardTitle: "Tutorial Graduate Pack",
+    tutorialRewardDescription: "Complete the interactive tutorial!",
+    tutorialCosmeticItemId: "item_reward_excl",
+    tutorialBonusPoints: 500,
+    allowedRewardCosmeticIds: ["item_reward_excl"],
+    updatedByUid: adminUid,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertFails(unauth.collection("reward_campaigns").doc("default").get());
+  await assertFails(unauth.collection("reward_campaigns").doc("default").set(validCampaign));
+  await assertFails(aliceDb.collection("reward_campaigns").doc("default").set({ ...validCampaign, updatedByUid: ALICE_UID }));
+
+  await assertSucceeds(adminDb.collection("reward_campaigns").doc("default").set(validCampaign));
+  await assertSucceeds(
+    adminDb.collection("reward_campaigns").doc("default").update({
+      calendarTitle: "Season 1 Login Rewards (Updated)",
+      updatedByUid: adminUid,
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("reward_campaigns").doc("default").get());
+  await assertSucceeds(aliceDb.collection("reward_campaigns").limit(5).get());
+  await assertFails(aliceDb.collection("reward_campaigns").doc("default").update({ calendarTitle: "Hacked", updatedByUid: ALICE_UID, updatedAt: new Date(Date.now() - 500) }));
+  await assertFails(aliceDb.collection("reward_campaigns").doc("default").delete());
+
+  const validClaim = {
+    userId: ALICE_UID,
+    campaignVersion: 1,
+    claimedDays: [1],
+    lastClaimDateKey: "2026-12-18",
+    tutorialRewardClaimed: false,
+    tutorialRewardClaimedVersion: 0,
+    totalRewardPoints: 150,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertFails(unauth.collection("users").doc(ALICE_UID).collection("reward_claims").doc("state").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("reward_claims").doc("state").set(validClaim));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("reward_claims").doc("state").set(validClaim));
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reward_claims").doc("state").update({
+      tutorialRewardClaimed: true,
+      tutorialRewardClaimedVersion: 1,
+      totalRewardPoints: 650,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reward_claims").doc("state").update({
+      lastClaimDateKey: "not-a-date",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reward_claims").doc("state").update({
+      createdAt: new Date(Date.now() - 300),
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("reward_claims").doc("state").delete());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("reward_claims").doc("state").get());
+
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).collection("owned_items").doc("item_reward_excl").set({
+      itemId: "item_reward_excl",
+      grantedByAdmin: false,
+      grantedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).collection("owned_items").doc("item_secret_excl").set({
+      itemId: "item_secret_excl",
+      grantedByAdmin: false,
+      grantedAt: now,
+    })
+  );
+});
+
+
 
 
 
